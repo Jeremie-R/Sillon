@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Shows
 import java.io.File
 import java.util.Locale
 
@@ -85,6 +86,14 @@ private val blanks = listOf(
 private fun blank(name: String): Brush {
     val (a, b) = blanks[Math.floorMod(name.hashCode(), blanks.size)]
     return Brush.linearGradient(listOf(Color(a), Color(b)))
+}
+
+/** The Liked playlist's own cover. */
+@Composable
+fun LikedCover(modifier: Modifier, shape: Shape) {
+    Box(modifier.clip(shape).background(Brush.linearGradient(listOf(Color(0xFF6B3550), Color(0xFF241A33)))), Alignment.Center) {
+        Icon(Ic.HeartFull, null, Modifier.fillMaxSize(0.42f), tint = Ink.Rose)
+    }
 }
 
 @Composable
@@ -240,8 +249,8 @@ fun MediaRow(
 
 fun Song.line(): String = when {
     track.pending -> "Waiting for NTS to publish it"
-    isEpisode -> track.info.orEmpty()
-    else -> artist.ifEmpty { "Unknown artist" }
+    isEpisode && !Shows.isDay(title) -> track.info.orEmpty()
+    else -> by.ifEmpty { "Unknown artist" }
 }
 
 /** Shows only what is missing: nothing when the song is on the phone, a download button when it isn't. */

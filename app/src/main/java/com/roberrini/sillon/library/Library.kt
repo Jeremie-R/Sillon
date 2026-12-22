@@ -18,6 +18,7 @@ import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.Artwork
 import com.roberrini.sillon.net.NtsAccount
 import com.roberrini.sillon.net.NtsApi
+import com.roberrini.sillon.net.OnlineAlbum
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.Station
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +93,19 @@ class Library(
         Track(title = song.title, artist = song.artist, durationMs = song.durationMs, remoteUrl = song.url, art = song.artUrl),
     )
 
+    /** Makes the album right away, so its songs can be seen coming in. Returns its id and those of its songs. */
+    suspend fun keep(online: OnlineAlbum): Pair<Long, List<Long>> = withContext(Dispatchers.IO) {
+        val album = albumFor(online.hit.title, online.hit.artist)
+        runCatching { art.keep(online.hit.art) }.getOrNull()?.let { dao.fillAlbumArt(album.id, it) }
+        val ids = online.songs.mapIndexedNotNull { i, song ->
+            val track = dao.track(keep(song)) ?: return@mapIndexedNotNull null
+            // A song you already filed somewhere else stays there.
+            if (track.albumId == null || track.albumId == album.id) dao.update(track.copy(albumId = album.id, albumPos = i, art = null))
+            track.id
+        }
+        album.id to ids
+    }
+
     fun like(song: OnlineSong) = change {
         dao.setLiked(keep(song), System.currentTimeMillis())
         messages.tryEmit("Saved to Liked")
@@ -104,7 +118,7 @@ class Library(
         messages.tryEmit("Saved “$title” to Liked")
     }
 
-    /** Which of these aren't in Heard yet, so the same list can be brought in again later. */
+    /** Which of these haven't been added yet, so the same list can be brought in again later. */
     suspend fun notHeardYet(songs: List<SongName>) = songs.filter { dao.trackNamed(it.title, it.artist)?.heardAt == null }
 
     /** Adds favourites from Now Playing, first one on top. Covers follow, slowly, so Apple's catalogue doesn't refuse. */
@@ -124,11 +138,6 @@ class Library(
                 ?.firstOrNull { it.artist.contains(track.artist, true) || track.artist.contains(it.artist, true) } ?: continue
             dao.track(id)?.let { if (it.art == null && match.art != null) dao.update(it.copy(art = match.art)) }
         }
-    }
-
-    fun clearHeard() = change {
-        dao.forgetHeardLiked()
-        dao.deleteHeard()
     }
 
     /** Shows saved while on air become playable once NTS archives them. */
@@ -166,6 +175,43 @@ class Library(
     }
 
     // Editing
+
+    /** Accepts suggestions. All in one go, so Android asks at most once. */
+    fun tidy(all: List<Suggestion>) = change {
+        val left = mutableSetOf<Long>()
+        // Oldest first, so each show's album ends up in order.
+        for (s in all.sortedBy { it.day }) {
+            val track = dao.track(s.song.id) ?: continue
+            dao.update(filed(track, s, runCatching { art.keep(s.art) }.getOrNull()))
+            track.albumId?.let(left::add)
+        }
+        left.forEach { dao.deleteIfEmpty(it) }
+        writeTags(all.map { it.song.id })
+        messages.tryEmit(if (all.size == 1) "Fixed “${all[0].title}”" else "Fixed ${all.size} songs")
+    }
+
+    /** The track as [s] has it, in the right album. [cover] is already on the phone. */
+    suspend fun filed(track: Track, s: Suggestion, cover: String?): Track {
+        val album = if (s.album.isBlank()) null else albumFor(s.album, s.albumArtist)
+        if (album != null && cover != null) dao.fillAlbumArt(album.id, cover)
+        return track.copy(
+            title = s.title, artist = s.artist, albumId = album?.id,
+            albumPos = if (album != null && album.id != track.albumId) dao.nextAlbumPos(album.id) else track.albumPos,
+            art = cover.takeIf { it != album?.let { a -> dao.album(a.id)?.art } }, edited = true,
+        )
+    }
+
+    private val SHOW_MS = 20 * 60_000L
+
+    /** Two artists can both have a “Greatest Hits”. */
+    private suspend fun albumFor(title: String, artist: String): Album {
+        val known = dao.albumNamed(title)
+        if (known != null && (known.artist.isEmpty() || artist.isEmpty() || Tidy.same(known.artist, artist))) return known
+        // Files of a show often name the show as the artist too. An album of ordinary songs with that name is something else.
+        if (known != null && Shows.isNts(artist) && dao.shortest(known.id).let { it == null || it >= SHOW_MS }) return known.copy(artist = artist).also { dao.update(it) }
+        val other = if (known == null) title else "$title ($artist)"
+        return dao.albumNamed(other) ?: dao.album(dao.insert(Album(title = other, artist = artist)))!!
+    }
 
     fun editSong(id: Long, title: String, artist: String, album: String, cover: String?) = change {
         val track = dao.track(id) ?: return@change
@@ -336,9 +382,17 @@ class Library(
         fileRequests.emit(FileRequest(MediaStore.createWriteRequest(resolver, uris)) { writeTags(refused) })
     }
 
-    /** Puts the files in Android's trash, where they stay for 30 days. */
-    fun deleteFiles(ids: List<Long>) = change {
-        val songs = dao.songs(ids)
+    /** Puts the files in Android's trash, where they stay for 30 days. What isn't on the phone only loses its heart. */
+    fun delete(ids: List<Long>) = change {
+        val (songs, online) = dao.songs(ids).partition { it.onPhone }
+        for (song in online) {
+            dao.setLiked(song.id, null)
+            if (song.isEpisode) song.track.remoteUrl?.let { nts.heart(it, false) }
+        }
+        if (songs.isEmpty()) {
+            if (online.isNotEmpty()) messages.tryEmit(if (online.size == 1) "Removed from Liked" else "Removed ${online.size} from Liked")
+            return@change
+        }
         val uris = songs.mapNotNull { it.track.localUri?.let(Uri::parse) }
         val finish: suspend () -> Unit = {
             for (song in songs) {
@@ -352,7 +406,6 @@ class Library(
             }
             messages.tryEmit(if (songs.size == 1) "Moved to trash" else "Moved ${songs.size} songs to trash")
         }
-        if (uris.isEmpty()) return@change finish()
         // All or nothing, so that saying no to Android's question leaves every file where it was.
         if (uris.all(::isOwn) && uris.all(::trashOwn)) finish()
         else fileRequests.emit(FileRequest(MediaStore.createTrashRequest(resolver, uris, true)) { finish() })

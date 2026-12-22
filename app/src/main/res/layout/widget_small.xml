@@ -11,13 +11,16 @@
         android:contentDescription="Open Sillon"
         android:scaleType="fitCenter" />
 
+    <!-- PlayerWidget sets its size and margins to fit the disc. -->
     <ImageView
         android:id="@+id/play"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="center"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_gravity="top|end"
         android:background="@drawable/widget_play_bg"
         android:contentDescription="Play"
-        android:scaleType="center"
+        android:elevation="4dp"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_w_play" />
 </FrameLayout>

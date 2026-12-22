@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 class NotPublishedException : IOException("NTS hasn't put this episode in its archive yet")
+class NotOfferedException : IOException("YouTube asks for a sign-in for this one, and has no other upload of it")
 class NoMatchException(what: String) : IOException("Couldn't find “$what” online")
 
 /** Turns a saved track into a signed audio address, and remembers it until it is about to expire. */
@@ -23,8 +24,9 @@ class StreamResolver(private val dao: LibraryDao) {
         val track = dao.trackBlocking(trackId) ?: throw IOException("Track $trackId is gone")
         val stream = track.remoteUrl?.let { url ->
             runCatching { Extractor.resolve(audioPage(url)) }.getOrElse { e ->
-                // The match for a heard song can be a video that needs a sign-in, so look for another.
-                if (e is ContentNotAvailableException && track.heardAt != null && NtsApi.parseUrl(url) == null) runCatching { findOnline(track, except = url) }.getOrElse { throw e } else throw e
+                // Some uploads need a sign-in, or are gone. Often the same song is there once more.
+                if (e !is ContentNotAvailableException || NtsApi.parseUrl(url) != null) throw e
+                runCatching { findOnline(track, except = url) }.getOrElse { throw NotOfferedException() }
             }
         } ?: findOnline(track)
         cache[trackId] = Entry(stream, System.currentTimeMillis())
@@ -48,9 +50,10 @@ class StreamResolver(private val dao: LibraryDao) {
         val first = Extractor.search(name, limit = 1).firstOrNull() ?: throw NoMatchException(name)
         var problem: Exception? = null
         // The first match is trusted. Some of those need a sign-in, and then a video of the same song will do.
-        val others = sequence { yieldAll(Extractor.search(name, limit = 8, videos = true).filter { sameSong(track, first.durationMs, it) }.take(3)) }
+        val length = track.durationMs.takeIf { except != null && it > 0 } ?: first.durationMs
+        val others = sequence { yieldAll(Extractor.search(name, limit = 8, videos = true).filter { sameSong(track, length, it) }.take(3)) }
         for (hit in sequenceOf(first) + others) {
-            if (hit.url == except) continue
+            if (hit.url == except || except != null && !sameSong(track, length, hit)) continue
             val stream = try {
                 Extractor.resolve(hit.url)
             } catch (e: ContentNotAvailableException) {
@@ -59,7 +62,7 @@ class StreamResolver(private val dao: LibraryDao) {
             }
             runBlocking {
                 if (dao.trackByRemote(hit.url) == null) {
-                    dao.track(track.id)?.let { dao.update(it.copy(remoteUrl = hit.url, art = it.art ?: hit.artUrl, durationMs = hit.durationMs)) }
+                    dao.track(track.id)?.let { dao.update(it.copy(remoteUrl = hit.url, art = it.art ?: hit.artUrl.takeIf { _ -> it.albumId == null }, durationMs = hit.durationMs)) }
                 }
             }
             return stream

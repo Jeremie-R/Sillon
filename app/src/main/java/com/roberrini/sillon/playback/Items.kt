@@ -43,7 +43,7 @@ object Items {
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(song.title)
-                    .setArtist(song.artist)
+                    .setArtist(song.by)
                     .setAlbumTitle(song.albumTitle)
                     .setArtworkUri(artUri(song.cover))
                     .setDurationMs(song.track.durationMs.takeIf { it > 0 })

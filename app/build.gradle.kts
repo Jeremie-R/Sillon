@@ -21,8 +21,8 @@ android {
         minSdk = 33
         // 37 would put casting behind the new local network permission.
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -39,6 +39,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Next to the real app on the same phone, with its own library.
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -92,10 +96,12 @@ dependencies {
     implementation(libs.taglib)
     implementation(libs.newpipe)
     implementation(libs.textreader)
+    implementation(libs.ondevice)
     coreLibraryDesugaring(libs.desugar)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.test.junit)
 }
 

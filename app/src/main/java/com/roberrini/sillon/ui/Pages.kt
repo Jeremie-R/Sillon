@@ -2,6 +2,7 @@ package com.roberrini.sillon.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,20 +47,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.data.Album
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Tidy
+import com.roberrini.sillon.net.AlbumHit
+import com.roberrini.sillon.net.AlbumLinks
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.Extractor
 import com.roberrini.sillon.net.NtsApi
+import com.roberrini.sillon.net.OnlineAlbum
 import com.roberrini.sillon.net.OnlineSong
+import com.roberrini.sillon.net.YouTubeMusic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableItem
@@ -79,13 +85,14 @@ fun BackBar(onBack: () -> Unit, title: String = "", actions: @Composable () -> U
 
 /** The top of an album, a playlist, an artist or a show: thin title on the left, picture on the right. */
 @Composable
-private fun Hero(title: String, line: String, cover: String?, shape: Shape, onCover: (() -> Unit)?, icon: ImageVector = Ic.Note) {
+private fun Hero(title: String, line: String, cover: String?, shape: Shape, onCover: (() -> Unit)?, icon: ImageVector = Ic.Note, liked: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(horizontal = PAGE).padding(top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f).padding(end = 18.dp)) {
             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, modifier = Modifier.padding(top = 6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
-        Cover(cover, title, Modifier.size(132.dp).clip(shape).then(if (onCover != null) Modifier.clickable(onClickLabel = "Change picture", onClick = onCover) else Modifier), shape, icon)
+        if (liked) LikedCover(Modifier.size(132.dp), shape)
+        else Cover(cover, title, Modifier.size(132.dp).clip(shape).then(if (onCover != null) Modifier.clickable(onClickLabel = "Change picture", onClick = onCover) else Modifier), shape, icon)
     }
 }
 
@@ -93,7 +100,7 @@ private fun Hero(title: String, line: String, cover: String?, shape: Shape, onCo
 @Composable
 private fun SongList(
     model: AppModel, songs: List<Song>, onReorder: ((List<Long>) -> Unit)?, numbered: Boolean = false, playlistId: Long? = null,
-    header: @Composable () -> Unit, empty: @Composable () -> Unit = {},
+    header: @Composable () -> Unit, empty: @Composable () -> Unit = {}, extra: @Composable () -> Unit = {},
 ) {
     val playing by model.playing.collectAsStateNow()
     val progress by model.downloads.collectAsStateNow()
@@ -104,17 +111,18 @@ private fun SongList(
         val b = local.indexOfFirst { it.id == to.key }
         if (a >= 0 && b >= 0) local = local.toMutableList().apply { add(b, removeAt(a)) }
     }
+    val playable = local.filter { !it.track.pending }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BOTTOM)) {
         item(key = "header") { header() }
         if (songs.isNotEmpty()) item(key = "play") {
-            ListHeader(count(songs.size, "song") + " · " + length(songs), { model.player.play(local, shuffle = true) }, { model.player.play(local) })
+            ListHeader(listOf(count(songs.size, "song"), length(songs)).filter { it.isNotEmpty() }.joinToString(" · "), { model.player.play(playable, shuffle = true) }, { model.player.play(playable) }, extra)
         } else item(key = "empty") { empty() }
         itemsIndexed(local, key = { _, s -> s.id }) { i, song ->
             ReorderableItem(reorder, key = song.id) { dragging ->
                 MediaRow(
                     if (numbered) "${i + 1}.  ${song.title}" else song.title, song.line(), song.cover,
-                    Modifier.background(if (dragging) Ink.Raised else Color.Transparent), playing = playing.trackId == song.id,
-                    onLongClick = { model.sheet = Sheet.SongMenu(song, playlistId) }, onClick = { model.player.play(local, i) },
+                    Modifier.background(if (dragging) Ink.Raised else Color.Transparent), playing = playing.trackId == song.id, dim = song.track.pending,
+                    onLongClick = { model.sheet = Sheet.SongMenu(song, playlistId) }, onClick = { if (!song.track.pending) model.player.play(playable, playable.indexOf(song)) },
                 ) {
                     DownloadState(song, progress[song.id], { model.download(listOf(song)) }) { model.app.downloads.cancel(song.id) }
                     IconTap(Ic.More, "More", Modifier.size(40.dp), tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song, playlistId) }
@@ -129,6 +137,8 @@ private fun SongList(
 
 private fun length(songs: List<Song>): String {
     val minutes = songs.sumOf { it.track.durationMs } / 60_000
+    // Online shows have no length until they are played.
+    if (minutes == 0L || songs.any { it.track.durationMs <= 0 }) return ""
     return if (minutes >= 60) "${minutes / 60} h ${minutes % 60} min" else "$minutes min"
 }
 
@@ -166,6 +176,26 @@ fun PlaylistPage(model: AppModel, id: Long, onBack: () -> Unit) {
     }
 }
 
+/** Everything with a heart, newest first. Taking the heart off takes it out. */
+@Composable
+fun LikedPage(model: AppModel, onBack: () -> Unit) {
+    val liked by model.liked.collectAsStateNow()
+    val progress by model.downloads.collectAsStateNow()
+    val songs = liked ?: return
+    val online = songs.filter { !it.onPhone && !it.track.pending && it.id !in progress }
+    Column {
+        BackBar(onBack)
+        Refreshable(model) {
+            SongList(
+                model, songs, null,
+                header = { Hero("Liked", "Everything with a heart", null, RoundedCornerShape(18.dp), null, liked = true) },
+                empty = { Empty(Ic.Heart, "Nothing liked yet", "Tap a heart anywhere: songs, NTS shows, even while they're on air. They all land here.") },
+                extra = { if (online.isNotEmpty()) IconTap(Ic.Download, "Download all", size = 22.dp) { model.download(online) } },
+            )
+        }
+    }
+}
+
 @Composable
 fun ArtistPage(model: AppModel, name: String, onBack: () -> Unit) {
     val songs by remember(name) { model.dao.byArtist(name) }.collectAsState(emptyList())
@@ -174,6 +204,39 @@ fun ArtistPage(model: AppModel, name: String, onBack: () -> Unit) {
     Column {
         BackBar(onBack) { IconTap(Ic.Edit, "Edit artist", size = 22.dp, onClick = edit) }
         SongList(model, songs, null, header = { Hero(name, "Artist", art ?: songs.firstNotNullOfOrNull { it.cover }, CircleShape, edit) })
+    }
+}
+
+/** An album you don't have yet: listen first, or download it whole. */
+@Composable
+fun OnlineAlbumPage(model: AppModel, id: String, onBack: () -> Unit) {
+    var album by remember { mutableStateOf<OnlineAlbum?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(false) }
+    val liked by model.likedUrls.collectAsStateNow()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(id) { runCatching { withContext(Dispatchers.IO) { YouTubeMusic.album(id) } }.onSuccess { album = it }.onFailure { failed = true } }
+    Column {
+        BackBar(onBack)
+        val a = album
+        if (failed) Empty(Ic.Note, "Couldn't open that album", "Check your connection and try again.")
+        else if (a != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
+            item { Hero(a.hit.title, listOf(a.hit.artist, a.hit.line.substringAfter(" • ")).filter { it.isNotEmpty() }.joinToString("\n"), a.hit.art, RoundedCornerShape(18.dp), null) }
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = PAGE, end = 16.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Pill(if (starting) "Starting…" else "Download album", icon = Ic.Download, solid = true) { if (!starting) { starting = true; model.download(a) } }
+                    Spacer(Modifier.weight(1f))
+                    IconTap(Ic.Shuffle, "Shuffle all", size = 22.dp) { scope.launch { model.play(a, 0, shuffle = true) } }
+                    IconTap(Ic.Play, "Play all", size = 26.dp) { scope.launch { model.play(a, 0) } }
+                }
+            }
+            itemsIndexed(a.songs, key = { _, s -> s.url }) { i, song ->
+                MediaRow("${i + 1}.  ${song.title}", "${song.artist} · ${clock(song.durationMs)}", song.artUrl, onLongClick = { model.menu(song) }, onClick = { scope.launch { model.play(a, i) } }) {
+                    HeartButton(song.url in liked, size = 21.dp) { if (song.url !in liked) model.library.like(song) else model.menu(song) }
+                    IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.menu(song) }
+                }
+            }
+        }
     }
 }
 
@@ -204,26 +267,55 @@ fun ShowPage(model: AppModel, alias: String, name: String, onBack: () -> Unit) {
 
 /** One box for everything: your music, the NTS archive and YouTube. */
 @Composable
-fun SearchPage(model: AppModel, onBack: () -> Unit) {
+fun SearchScreen(model: AppModel) {
     var query by rememberSaveable { mutableStateOf("") }
     val q = query.trim()
-    val local by remember(q) { if (q.length < 2) flowOf(emptyList()) else model.dao.search(q) }.collectAsState(emptyList())
+    val songs by model.songs.collectAsStateNow()
+    val local = remember(q, songs) { if (q.length < 2) emptyList() else songs.orEmpty().filter { Tidy.matches(it, q) } }
     var episodes by remember { mutableStateOf(emptyList<Episode>()) }
     var online by remember { mutableStateOf(emptyList<OnlineSong>()) }
+    var albums by remember { mutableStateOf(emptyList<AlbumHit>()) }
     var busy by remember { mutableStateOf(false) }
     val liked by model.likedUrls.collectAsStateNow()
     val playing by model.playing.collectAsStateNow()
     val progress by model.downloads.collectAsStateNow()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val list = rememberLazyListState()
+    val held by list.interactionSource.collectIsDraggedAsState()
+    var browsing by remember(q) { mutableStateOf(false) }
+    LaunchedEffect(held) {
+        if (held) {
+            browsing = true
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+    }
+    // Results arrive one source at a time. The best ones, at the top, may well be the last.
+    LaunchedEffect(q, local.size, albums, episodes, online) { if (!browsing) list.requestScrollToItem(0) }
 
-    LaunchedEffect(Unit) { if (query.isEmpty()) focus.requestFocus() }
+    // Coming back to earlier results shouldn't cover them with the keyboard. Tapping Search once more brings it up.
+    val arrived = remember { model.searchTaps }
+    LaunchedEffect(model.searchTaps) {
+        if (query.isEmpty() || model.searchTaps != arrived) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
     LaunchedEffect(q) {
         episodes = emptyList()
         online = emptyList()
+        albums = emptyList()
         busy = q.length >= 3
         if (!busy) return@LaunchedEffect
+        if (AlbumLinks.isAlbum(q)) {
+            runCatching { withContext(Dispatchers.IO) { AlbumLinks.find(q) } }.onSuccess { albums = it }
+            busy = false
+            return@LaunchedEffect
+        }
         delay(450)
+        launch { runCatching { withContext(Dispatchers.IO) { YouTubeMusic.albums(q) } }.onSuccess { albums = it.take(3) } }
         val a = launch { runCatching { NtsApi.search(q, 6) }.onSuccess { episodes = it } }
         val b = launch { runCatching { withContext(Dispatchers.IO) { Extractor.search(q, 10) } }.onSuccess { online = it } }
         a.join(); b.join()
@@ -231,8 +323,8 @@ fun SearchPage(model: AppModel, onBack: () -> Unit) {
     }
 
     Column {
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTap(Ic.Back, "Back", onClick = onBack)
+        PageTitle("Search")
+        Row(Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).height(50.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).padding(start = 18.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -249,7 +341,7 @@ fun SearchPage(model: AppModel, onBack: () -> Unit) {
                 else if (query.isNotEmpty()) IconTap(Ic.Close, "Clear", size = 20.dp, tint = Ink.Soft) { query = "" }
             }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
             if (local.isNotEmpty()) {
                 item(key = "h1") { SectionTitle("Yours") }
                 itemsIndexed(local.take(12), key = { _, s -> "l${s.id}" }) { i, song ->
@@ -258,6 +350,10 @@ fun SearchPage(model: AppModel, onBack: () -> Unit) {
                         IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song) }
                     }
                 }
+            }
+            if (albums.isNotEmpty()) {
+                item(key = "h4") { SectionTitle("Albums") }
+                items(albums, key = { it.id }) { hit -> MediaRow(hit.title, hit.line, hit.art, onClick = { keyboard?.hide(); model.open(Page.OnlineAlbum(hit.id)) }) }
             }
             if (episodes.isNotEmpty()) {
                 item(key = "h2") { SectionTitle("NTS episodes") }
@@ -272,7 +368,10 @@ fun SearchPage(model: AppModel, onBack: () -> Unit) {
                     }
                 }
             }
-            if (q.length >= 3 && !busy && local.isEmpty() && episodes.isEmpty() && online.isEmpty()) item(key = "none") {
+            if (q.isEmpty()) item(key = "start") {
+                Empty(Ic.Search, "Find something to play", "Your library, the NTS archive and YouTube, all at once. You can also paste an album link from Amazon Music, Spotify, Apple Music or YouTube Music.")
+            }
+            if (q.length >= 3 && !busy && local.isEmpty() && episodes.isEmpty() && online.isEmpty() && albums.isEmpty()) item(key = "none") {
                 Empty(Ic.Search, "Nothing found", "Try the artist's name, or fewer words. Online results need a connection.")
             }
         }

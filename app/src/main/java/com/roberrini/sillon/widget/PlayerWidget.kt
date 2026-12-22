@@ -14,7 +14,9 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Bundle
 import android.util.SizeF
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
 import android.widget.RemoteViews
@@ -38,6 +40,7 @@ import kotlinx.coroutines.launch
 /** The disc from the player on the home screen: small it is only the disc, wide it has the title and buttons. */
 class PlayerWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context, last ?: restore(context))
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) = draw(context, last ?: restore(context))
 
     private data class State(
         val title: String, val artist: String, val art: String?, val playing: Boolean, val progress: Float, val long: Boolean, val live: Boolean,
@@ -83,17 +86,23 @@ class PlayerWidget : AppWidgetProvider() {
                     artKey = state.art
                 }
                 val disc = disc(artBitmap, state)
-                val views = RemoteViews(
-                    mapOf(
-                        SizeF(100f, 100f) to small(context, state, disc),
-                        SizeF(230f, 80f) to wide(context, state, disc),
-                    ),
-                )
-                ids.forEach { manager.updateAppWidget(it, views) }
+                for (id in ids) {
+                    val sizes = manager.getAppWidgetOptions(id).getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+                        .orEmpty().ifEmpty { listOf(SizeF(100f, 100f), SizeF(WIDE, 80f)) }
+                    manager.updateAppWidget(id, RemoteViews(sizes.distinct().associateWith { if (it.width >= WIDE) wide(context, state, disc) else small(context, state, disc, it) }))
+                }
             }
         }
 
-        private fun small(context: Context, state: State, disc: Bitmap) = RemoteViews(context.packageName, R.layout.widget_small).apply {
+        /** The artwork, with the button floating off its top right edge. */
+        private fun small(context: Context, state: State, disc: Bitmap, size: SizeF) = RemoteViews(context.packageName, R.layout.widget_small).apply {
+            val side = minOf(size.width, size.height)
+            // The disc is round and centred, so its corner isn't the widget's corner unless the widget is square.
+            setViewLayoutMargin(R.id.play, RemoteViews.MARGIN_TOP, (size.height - side) / 2, TypedValue.COMPLEX_UNIT_DIP)
+            setViewLayoutMargin(R.id.play, RemoteViews.MARGIN_END, (size.width - side) / 2, TypedValue.COMPLEX_UNIT_DIP)
+            val button = (side * 0.32f).coerceIn(32f, 52f)
+            setViewLayoutWidth(R.id.play, button, TypedValue.COMPLEX_UNIT_DIP)
+            setViewLayoutHeight(R.id.play, button, TypedValue.COMPLEX_UNIT_DIP)
             setImageViewBitmap(R.id.disc, disc)
             setImageViewResource(R.id.play, if (state.playing) R.drawable.ic_w_pause else R.drawable.ic_w_play)
             setContentDescription(R.id.play, if (state.playing) "Pause" else "Play")
@@ -142,6 +151,7 @@ class PlayerWidget : AppWidgetProvider() {
         }
 
         private const val DISC = 360
+        private const val WIDE = 230f
 
         private fun disc(art: Bitmap?, state: State): Bitmap {
             val size = DISC.toFloat()

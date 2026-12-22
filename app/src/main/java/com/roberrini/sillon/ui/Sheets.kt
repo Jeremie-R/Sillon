@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Shows
 import com.roberrini.sillon.net.Artwork
 import com.roberrini.sillon.net.NtsApi
 import kotlinx.coroutines.launch
@@ -153,13 +154,13 @@ private fun SongMenu(model: AppModel, song: Song, playlistId: Long?, close: (() 
         }
         Action(Ic.ListAdd, "Add to playlist") { close { model.sheet = Sheet.PickPlaylist(listOf(s)) } }
         if (playlistId != null) Action(Ic.Close, "Remove from this playlist") { close { model.library.removeFromPlaylist(playlistId, s.id) } }
-        if (s.onPhone && !s.isEpisode) Action(Ic.Folder, "Move to album", s.albumTitle) { close { model.sheet = Sheet.PickAlbum(listOf(s)) } }
-        if (!s.isEpisode) Action(Ic.Edit, "Edit details") { close { model.sheet = Sheet.EditSong(s) } }
-        if (!s.isEpisode && s.artist.isNotEmpty()) Action(Ic.Headphones, "Go to artist", s.artist) { close { model.open(Page.ArtistPage(s.artist)) } }
+        if (s.onPhone) Action(Ic.Folder, "Move to album", s.albumTitle) { close { model.sheet = Sheet.PickAlbum(listOf(s)) } }
+        if (s.onPhone || !s.isEpisode) Action(Ic.Edit, "Edit details") { close { model.sheet = Sheet.EditSong(s) } }
+        if ((s.onPhone || !s.isEpisode) && s.artist.isNotEmpty()) Action(Ic.Headphones, "Go to artist", s.artist) { close { model.open(Page.ArtistPage(s.artist)) } }
 
         val url = s.track.remoteUrl
         if (s.isEpisode && url != null) {
-            NtsApi.parseUrl(url)?.let { (show, _) -> Action(Ic.Radio, "More from this show") { close { model.open(Page.ShowPage(show, s.title)) } } }
+            NtsApi.parseUrl(url)?.let { (show, _) -> Action(Ic.Radio, "More from this show") { close { model.open(Page.ShowPage(show, if (Shows.isDay(s.title)) s.albumTitle ?: s.title else Shows.read(s.title).show)) } } }
             Action(Ic.Open, "Open on NTS") { close { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
         } else {
             val link = url ?: ("https://www.youtube.com/results?search_query=" + Uri.encode("${s.artist} ${s.title}".trim()))

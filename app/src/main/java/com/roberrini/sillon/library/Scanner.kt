@@ -40,6 +40,16 @@ class Scanner(private val context: Context, private val dao: LibraryDao, private
         }
     }
 
+    /** File names by address. They often have a date that the title lacks. */
+    suspend fun fileNames(): Map<String, String> = withContext(Dispatchers.IO) {
+        val base = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        buildMap {
+            context.contentResolver.query(base, arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME), null, null, null)?.use { c ->
+                while (c.moveToNext()) put(ContentUris.withAppendedId(base, c.getLong(0)).toString(), c.getString(1).orEmpty().substringBeforeLast('.'))
+            }
+        }
+    }
+
     /** The file is gone. An online copy keeps its place in the library. */
     private suspend fun lost(track: Track) {
         if (track.remoteUrl != null && track.likedAt != null) {

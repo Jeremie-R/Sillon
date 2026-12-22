@@ -18,8 +18,10 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.roberrini.sillon.App
 import com.roberrini.sillon.R
+import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.net.Http
 import com.roberrini.sillon.net.NoMatchException
+import com.roberrini.sillon.net.NotOfferedException
 import com.roberrini.sillon.net.NotPublishedException
 import com.roberrini.sillon.net.ResolvedStream
 import kotlinx.coroutines.Dispatchers
@@ -90,22 +92,26 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val file = if (mp4) clean else raw
 
             val song = app.dao.songs(listOf(id)).first()
+            val named = if (song.albumTitle == null) name(song, stream) else null
+            val cover = runCatching { app.art.keep(named?.art) }.getOrNull() ?: runCatching { app.art.keep(song.cover) }.getOrNull()
             val folder = if (song.isEpisode) Library.NTS_FOLDER else Library.FOLDER
             val base = if (song.isEpisode) "${song.title} - ${song.track.info?.substringBefore(" · ").orEmpty()}" else "${song.artist} - ${song.title}"
             val uri = app.library.addFile(
                 name = safeName(base) + if (mp4) ".m4a" else ".mp3", mime = if (mp4) "audio/mp4" else "audio/mpeg", folder = folder,
             ) { out -> file.inputStream().use { it.copyTo(out) } }
 
-            val cover = runCatching { app.art.keep(song.cover) }.getOrNull()
-            runCatching { Tags.write(app, uri, song.title, song.artist, song.albumTitle ?: if (song.isEpisode) "NTS" else null, cover) }
-            app.dao.track(id)?.let {
+            app.dao.track(id)?.let { now ->
+                val filed = if (named != null) app.library.filed(now, named, cover) else now.copy(art = cover.takeIf { song.track.art != null } ?: now.art)
                 app.dao.update(
-                    it.copy(
-                        localUri = uri.toString(), art = cover ?: it.art, edited = true,
-                        durationMs = it.durationMs.takeIf { ms -> ms > 0 } ?: stream.durationMs,
+                    filed.copy(
+                        localUri = uri.toString(), edited = true, durationMs = now.durationMs.takeIf { ms -> ms > 0 } ?: stream.durationMs,
+                        // Keeps its place in the list, so nothing jumps while you download one after another.
+                        addedAt = now.likedAt ?: System.currentTimeMillis(),
                     ),
                 )
             }
+            val saved = app.dao.songs(listOf(id)).firstOrNull() ?: song
+            runCatching { Tags.write(app, uri, saved.title, saved.artist, saved.albumTitle, saved.cover, if (saved.albumTitle != null) saved.track.albumPos + 1 else null) }
             Result.success()
         } catch (e: Exception) {
             coroutineContext.ensureActive()
@@ -119,6 +125,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
+    /** Files a show under its name and date, and a song under the album it is on, if that can be found. */
+    private suspend fun name(song: Song, stream: ResolvedStream): Suggestion? {
+        if (song.isEpisode) return Tidy.show(song)
+        val url = app.dao.track(id)?.remoteUrl
+        val match = runCatching { Tidy.find(song.title, song.artist, url, song.track.durationMs.takeIf { it > 0 } ?: stream.durationMs) }.getOrNull() ?: return null
+        // Names you typed yourself stay, and so do Now Playing's, or its next screenshot would add the song again.
+        val yours = song.track.edited || song.track.heardAt != null
+        return Tidy.named(song, match, if (yours) song.cover ?: match.art else match.art ?: song.cover).let { if (yours) it.copy(title = song.title, artist = song.artist) else it }
+    }
+
     /** An address can be refused or go stale, so a failed try gets a new one before giving up. */
     private suspend fun fetch(to: File): ResolvedStream {
         for (wait in listOf(1500L, 4000L, null)) {
@@ -127,7 +143,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 if (stream.hls) hls(stream, to) else progressive(stream, to)
                 return stream
             } catch (e: IOException) {
-                if (wait == null || e is NotPublishedException || e is NoMatchException) throw e
+                if (wait == null || e is NotPublishedException || e is NotOfferedException || e is NoMatchException) throw e
                 app.resolver.forget(id)
                 delay(wait)
             }

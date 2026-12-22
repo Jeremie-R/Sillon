@@ -15,6 +15,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import com.roberrini.sillon.library.Shows
 import kotlinx.coroutines.flow.Flow
 
 /** From here up, a track gets 30 second skips and remembers where you stopped. */
@@ -106,6 +107,9 @@ data class Song(
     val onPhone get() = track.localUri != null
     val isEpisode get() = track.kind == Track.EPISODE
     val isLong get() = isEpisode || track.durationMs >= LONG_MS
+
+    /** A show is named by its date, which says little without the show. */
+    val by get() = if (albumTitle != null && Shows.isDay(title)) "$albumTitle · $artist" else artist
 }
 
 data class AlbumWithCount(@Embedded val album: Album, val count: Int)
@@ -118,14 +122,15 @@ private const val SONGS = "SELECT t.*, a.title AS albumTitle, COALESCE(t.art, a.
 @Dao
 interface LibraryDao {
     // Songs
-    @Query("$SONGS WHERE t.localUri IS NOT NULL AND t.kind = 'song' ORDER BY t.addedAt DESC, t.title COLLATE NOCASE")
-    fun songsOnPhone(): Flow<List<Song>>
+    /** What is on the phone, and what you liked but haven't downloaded. */
+    @Query(
+        "$SONGS WHERE t.localUri IS NOT NULL OR t.likedAt IS NOT NULL " +
+            "ORDER BY CASE WHEN t.localUri IS NULL THEN t.likedAt ELSE t.addedAt END DESC, t.title COLLATE NOCASE",
+    )
+    fun library(): Flow<List<Song>>
 
     @Query("$SONGS WHERE t.likedAt IS NOT NULL ORDER BY t.likedAt DESC")
     fun liked(): Flow<List<Song>>
-
-    @Query("$SONGS WHERE t.heardAt IS NOT NULL ORDER BY t.heardAt DESC LIMIT 300")
-    fun heard(): Flow<List<Song>>
 
     @Query("$SONGS WHERE t.albumId = :albumId ORDER BY t.albumPos, t.title COLLATE NOCASE")
     fun inAlbum(albumId: Long): Flow<List<Song>>
@@ -133,7 +138,7 @@ interface LibraryDao {
     @Query("$SONGS JOIN playlist_tracks p ON p.trackId = t.id WHERE p.playlistId = :playlistId ORDER BY p.position")
     fun inPlaylist(playlistId: Long): Flow<List<Song>>
 
-    @Query("$SONGS WHERE t.artist = :artist AND t.kind = 'song' AND (t.localUri IS NOT NULL OR t.likedAt IS NOT NULL) ORDER BY a.title, t.albumPos, t.title")
+    @Query("$SONGS WHERE t.artist = :artist AND (t.localUri IS NOT NULL OR t.likedAt IS NOT NULL) ORDER BY a.title, t.albumPos, t.title")
     fun byArtist(artist: String): Flow<List<Song>>
 
     @Query("$SONGS WHERE t.id = :id")
@@ -145,12 +150,8 @@ interface LibraryDao {
     @Query("$SONGS WHERE t.remoteUrl = :url")
     fun watchRemote(url: String): Flow<Song?>
 
-    @Query(
-        "$SONGS WHERE (t.localUri IS NOT NULL OR t.likedAt IS NOT NULL) AND " +
-            "(t.title LIKE '%' || :q || '%' OR t.artist LIKE '%' || :q || '%' OR a.title LIKE '%' || :q || '%') " +
-            "ORDER BY t.title COLLATE NOCASE LIMIT 60",
-    )
-    fun search(q: String): Flow<List<Song>>
+    @Query("SELECT MIN(durationMs) FROM tracks WHERE albumId = :id AND durationMs > 0")
+    suspend fun shortest(id: Long): Long?
 
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun track(id: Long): Track?
@@ -183,8 +184,6 @@ interface LibraryDao {
     @Query("UPDATE tracks SET albumPos = :pos WHERE id = :id") suspend fun setAlbumPos(id: Long, pos: Int)
     @Query("UPDATE tracks SET artist = :to, edited = 1 WHERE artist = :from") suspend fun renameArtist(from: String, to: String)
     @Query("UPDATE albums SET artist = :to WHERE artist = :from") suspend fun renameAlbumArtist(from: String, to: String)
-    @Query("UPDATE tracks SET heardAt = NULL WHERE likedAt IS NOT NULL") suspend fun forgetHeardLiked()
-    @Query("DELETE FROM tracks WHERE heardAt IS NOT NULL AND likedAt IS NULL AND localUri IS NULL") suspend fun deleteHeard()
 
     // Albums. An empty album stays: it is a folder waiting for songs.
     @Query(
@@ -200,6 +199,7 @@ interface LibraryDao {
     @Insert suspend fun insert(album: Album): Long
     @Update suspend fun update(album: Album)
     @Query("DELETE FROM albums WHERE id = :id") suspend fun deleteAlbum(id: Long)
+    @Query("DELETE FROM albums WHERE id = :id AND NOT EXISTS (SELECT 1 FROM tracks WHERE albumId = :id)") suspend fun deleteIfEmpty(id: Long)
     @Query("UPDATE tracks SET albumId = NULL, edited = 1 WHERE albumId = :id") suspend fun emptyAlbum(id: Long)
     @Query("UPDATE albums SET position = :pos WHERE id = :id") suspend fun setAlbumOrder(id: Long, pos: Int)
     @Query("UPDATE albums SET art = :art WHERE id = :id AND art IS NULL") suspend fun fillAlbumArt(id: Long, art: String)
@@ -233,7 +233,7 @@ interface LibraryDao {
             "(SELECT art FROM artist_art x WHERE x.name = t.artist) AS art, " +
             "MAX(COALESCE(t.art, a.art)) AS cover " +
             "FROM tracks t LEFT JOIN albums a ON a.id = t.albumId " +
-            "WHERE t.kind = 'song' AND t.artist != '' AND t.localUri IS NOT NULL " +
+            "WHERE t.artist != '' AND (t.localUri IS NOT NULL OR (t.likedAt IS NOT NULL AND t.kind = 'song')) " +
             "GROUP BY t.artist ORDER BY t.artist COLLATE NOCASE",
     )
     fun artists(): Flow<List<ArtistRow>>

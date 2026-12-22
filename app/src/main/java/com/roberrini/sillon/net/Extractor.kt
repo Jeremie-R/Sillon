@@ -104,7 +104,7 @@ object Extractor {
     private fun isAac(s: AudioStream) = s.format?.suffix == "m4a"
 
     /** Google serves these covers at whatever size the URL asks for. */
-    private fun largeCover(url: String) = url.replace(Regex("=w\\d+-h\\d+"), "=w800-h800")
+    fun largeCover(url: String) = url.replace(Regex("=w\\d+-h\\d+"), "=w800-h800")
 }
 
 private object OkDownloader : Downloader() {

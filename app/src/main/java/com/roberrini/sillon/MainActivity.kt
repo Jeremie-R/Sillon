@@ -103,16 +103,17 @@ import com.roberrini.sillon.ui.Ic
 import com.roberrini.sillon.ui.Ink
 import com.roberrini.sillon.ui.IconTap
 import com.roberrini.sillon.ui.LibraryScreen
-import com.roberrini.sillon.ui.LikedScreen
+import com.roberrini.sillon.ui.LikedPage
 import com.roberrini.sillon.ui.NightSky
 import com.roberrini.sillon.ui.NowPlaying
 import com.roberrini.sillon.ui.NtsPage
+import com.roberrini.sillon.ui.OnlineAlbumPage
 import com.roberrini.sillon.ui.Page
 import com.roberrini.sillon.ui.PlaylistPage
 import com.roberrini.sillon.ui.RadioScreen
 import com.roberrini.sillon.ui.ReorderPage
 import com.roberrini.sillon.ui.ScreenshotsPage
-import com.roberrini.sillon.ui.SearchPage
+import com.roberrini.sillon.ui.SearchScreen
 import com.roberrini.sillon.ui.SettingsPage
 import com.roberrini.sillon.ui.Sheets
 import com.roberrini.sillon.ui.ShowPage
@@ -213,8 +214,8 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
             holder.SaveableStateProvider(page?.toString() ?: "tab${model.tab}") {
                 when (page) {
                     null -> when (model.tab) {
-                        0 -> LibraryScreen(model)
-                        1 -> LikedScreen(model)
+                        AppModel.SEARCH -> SearchScreen(model)
+                        AppModel.LIBRARY -> LibraryScreen(model)
                         else -> RadioScreen(model)
                     }
                     is Page.AlbumPage -> AlbumPage(model, page.id, back)
@@ -222,7 +223,8 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                     is Page.ArtistPage -> ArtistPage(model, page.name, back)
                     is Page.ShowPage -> ShowPage(model, page.alias, page.name, back)
                     is Page.Reorder -> ReorderPage(model, page.albums, back)
-                    Page.Search -> SearchPage(model, back)
+                    is Page.OnlineAlbum -> OnlineAlbumPage(model, page.id, back)
+                    Page.Liked -> LikedPage(model, back)
                     Page.Settings -> SettingsPage(model, back)
                     Page.Tidy -> TidyPage(model, back)
                     Page.Nts -> NtsPage(model, back)
@@ -321,17 +323,18 @@ private fun Messages(model: AppModel, modifier: Modifier) {
 @Composable
 private fun TabBar(model: AppModel) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(64.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        listOf(Triple("Library", Ic.Library, Ic.Library), Triple("Liked", Ic.Heart, Ic.HeartFull), Triple("Radio", Ic.Radio, Ic.Radio)).forEachIndexed { i, (name, icon, full) ->
+        listOf("Search" to Ic.Search, "Library" to Ic.Library, "Radio" to Ic.Radio).forEachIndexed { i, (name, icon) ->
             val on = model.tab == i && model.pages.isEmpty()
             val tint = if (on) Ink.Text else Ink.Faint
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable {
                     model.pages.clear()
                     model.tab = i
+                    if (i == AppModel.SEARCH) model.searchTaps++
                 }.padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(if (on) full else icon, null, Modifier.size(24.dp), tint = tint)
+                Icon(icon, null, Modifier.size(24.dp), tint = tint)
                 Text(name, style = MaterialTheme.typography.labelSmall, color = tint, modifier = Modifier.padding(top = 4.dp))
             }
         }

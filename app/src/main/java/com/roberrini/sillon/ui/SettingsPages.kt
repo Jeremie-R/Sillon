@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,13 +46,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -57,9 +65,11 @@ import com.roberrini.sillon.BuildConfig
 import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.library.Screenshots
 import com.roberrini.sillon.library.SongName
+import com.roberrini.sillon.library.Suggestion
 import com.roberrini.sillon.library.Tidy
-import com.roberrini.sillon.net.Match
+import com.roberrini.sillon.library.Wish
 import com.roberrini.sillon.net.NtsAccount
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -90,7 +100,7 @@ fun SettingsPage(model: AppModel, onBack: () -> Unit) {
         BackBar(onBack)
         Text("Settings", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(horizontal = PAGE).padding(bottom = 14.dp))
         Setting(Ic.Plus, "Add files", "Copy audio files into your library") { files.launch(arrayOf("audio/*")) }
-        Setting(Ic.Sparkle, "Tidy up", "Fix messy names and missing covers") { model.open(Page.Tidy) }
+        Setting(Ic.Sparkle, "Tidy up", "Fix names, albums and covers, by its rules or yours") { model.open(Page.Tidy) }
         Setting(Ic.Radio, "NTS account", "Keep your saved episodes the same here and on NTS", if (nts) "On" else "Off") { model.open(Page.Nts) }
         Setting(Ic.Ear, "Now Playing favourites", "Add the songs from a screenshot of the list", onClick = pick)
         Setting(Ic.Edit, "Edit without asking", "Skip Android's confirmation when you change or delete files", if (manage) "On" else "Off") {
@@ -105,19 +115,6 @@ fun SettingsPage(model: AppModel, onBack: () -> Unit) {
 fun pickScreenshots(model: AppModel): () -> Unit {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.open(Page.Screenshots(it)) }
     return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-}
-
-@Composable
-fun HeardSetup(pick: () -> Unit) {
-    Column(Modifier.padding(horizontal = PAGE, vertical = 12.dp).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.06f)).padding(20.dp)) {
-        Text("Your Now Playing favourites", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Now Playing doesn't let other apps read its list, but Sillon can read a screenshot of it.\n\n" +
-                "Open Favourites in Now Playing and take a screenshot. For a long list, tap “Capture more”. Then choose it here, or share it to Sillon.",
-            style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
-        )
-        Pill("Choose screenshots", solid = true, onClick = pick)
-    }
 }
 
 @Composable
@@ -169,8 +166,7 @@ fun ScreenshotsPage(model: AppModel, pictures: List<Uri>, onBack: () -> Unit) {
                     Pill(if (chosen.isEmpty()) "Nothing chosen" else "Add ${count(chosen.size, "song")}", Modifier.fillMaxWidth(), solid = chosen.isNotEmpty()) {
                         if (chosen.isNotEmpty()) {
                             model.library.addHeard(chosen)
-                            model.tab = 1
-                            model.pages.clear()
+                            model.showLiked()
                         }
                     }
                 }
@@ -179,46 +175,100 @@ fun ScreenshotsPage(model: AppModel, pictures: List<Uri>, onBack: () -> Unit) {
     }
 }
 
-/** Suggests a proper name, album and cover for songs that lack one. Nothing changes until you say so. */
+/** Suggests proper names, albums and covers, by its own rules or by yours. Nothing changes until you say so. */
 @Composable
 fun TidyPage(model: AppModel, onBack: () -> Unit) {
-    val songs by model.songs.collectAsStateNow()
-    val found = remember { mutableStateListOf<Pair<Song, Match>>() }
+    val library by model.songs.collectAsStateNow()
+    val found = remember { mutableStateListOf<Suggestion>() }
+    var wish by rememberSaveable { mutableStateOf(model.wish) }
+    var possible by remember { mutableStateOf<Boolean?>(null) }
+    var run by remember { mutableIntStateOf(0) }
     var checked by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(songs != null) {
-        val messy = songs.orEmpty().filter(Tidy::isMessy)
-        if (songs == null || total >= 0) return@LaunchedEffect
-        total = messy.size
-        for (song in messy) {
-            Tidy.suggest(song)?.let { found += song to it }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { possible = Wish.possible() }
+    LaunchedEffect(library != null, possible, run) {
+        val songs = library?.filter { it.onPhone } ?: return@LaunchedEffect
+        val rule = Wish(model.wish).takeIf { it.text.isNotEmpty() && (possible ?: return@LaunchedEffect) }
+        found.clear()
+        checked = 0
+        problem = null
+        val names = model.app.scanner.fileNames()
+        // Your own rule can be about any song. Without one, only songs that lack something are looked up.
+        val all = if (rule != null) songs else songs.filter(Tidy::isMessy)
+        total = all.size
+        if (rule != null) runCatching { Wish.prepare() }.onFailure { problem = "The AI on this phone isn't ready yet. Try again later." }
+        for (song in all) {
+            val file = names[song.track.localUri].orEmpty()
+            val own = if (Tidy.isMessy(song)) Tidy.suggest(song, file) else null
+            val yours = if (rule != null && problem == null) runCatching { rule.apply(song, file) }
+                .onFailure { if (it is CancellationException) throw it else Log.w("Sillon", "No answer from the model", it) }.getOrNull() else null
+            (yours?.let { it.copy(art = it.art ?: own?.art) } ?: own)?.let(found::add)
             checked++
-            // Apple's catalogue allows about 20 searches a minute.
-            if (messy.size > 15) delay(2800)
         }
     }
-    val apply: (Pair<Song, Match>) -> Unit = { (song, m) -> model.library.editSong(song.id, m.title, m.artist, song.albumTitle ?: m.album, song.cover ?: m.art) }
 
     Column {
-        BackBar(onBack, "Tidy up") { if (found.size > 1) Pill("Fix all", Modifier.padding(end = 8.dp)) { found.toList().forEach(apply); found.clear() } }
-        if (total > 0 && checked < total) Row(Modifier.padding(horizontal = PAGE, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Ring(checked.toFloat() / total)
-            Text("Looking up $checked of $total", style = MaterialTheme.typography.bodyMedium, color = Ink.Soft)
+        val sure = found.filter { it.sure }
+        BackBar(onBack, "Tidy up") {
+            if (sure.size > 1) Pill("Fix ${sure.size}", Modifier.padding(end = 8.dp)) { model.library.tidy(sure); found.removeAll(sure) }
         }
-        LazyColumn(contentPadding = PaddingValues(bottom = BOTTOM)) {
-            if (total == 0) item { Empty(Ic.Check, "All tidy", "Every song has a clean name and a cover.") }
-            else if (total > 0 && checked == total && found.isEmpty()) item { Empty(Ic.Check, "That's all for now", "No other suggestions. You can still edit any song by hand.") }
-            items(found, key = { it.first.id }) { pair ->
-                val (song, m) = pair
-                Row(Modifier.animateItem().fillMaxWidth().padding(start = PAGE, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(song.cover ?: m.art, m.title, Modifier.size(64.dp))
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(m.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${m.artist} · ${song.albumTitle ?: m.album}", style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Was: ${song.title}", style = MaterialTheme.typography.bodySmall, color = Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(bottom = BOTTOM)) {
+            item(key = "wish") {
+                Column(Modifier.padding(horizontal = PAGE).padding(top = 6.dp, bottom = 14.dp)) {
+                    if (possible == true) {
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.06f)).padding(16.dp)) {
+                            Text("What do you want?", style = MaterialTheme.typography.labelSmall, color = Ink.Soft)
+                            Box(Modifier.padding(top = 6.dp)) {
+                                if (wish.isEmpty()) Text(
+                                    "Like: “If the title has a year in brackets, take it out” or “Put everything by Fela Kuti in one album”",
+                                    style = MaterialTheme.typography.bodyLarge, color = Ink.Faint,
+                                )
+                                BasicTextField(
+                                    wish, { wish = it }, Modifier.fillMaxWidth().heightIn(min = 72.dp), textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink.Text),
+                                    cursorBrush = SolidColor(Ink.Ice), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
+                                if (model.wish.isNotEmpty()) Pill("Clear") { wish = ""; model.saveWish(""); keyboard?.hide(); run++ }
+                                Pill("Suggest", solid = true) { model.saveWish(wish); keyboard?.hide(); run++ }
+                            }
+                        }
+                        Text(
+                            "Read by the AI on your phone, so nothing you write leaves it. You see every change first.",
+                            style = MaterialTheme.typography.bodySmall, color = Ink.Faint, modifier = Modifier.padding(top = 10.dp),
+                        )
                     }
-                    IconTap(Ic.Close, "Skip", tint = Ink.Soft, size = 20.dp) { found.remove(pair) }
-                    IconTap(Ic.Check, "Use this", tint = Ink.Ice) { apply(pair); found.remove(pair) }
+                    Text(
+                        "Without a rule of yours, NTS shows get an album per show, the host & NTS as the artist and the date as the title. Songs get a clean name, and the album and cover they were released with.",
+                        style = MaterialTheme.typography.bodySmall, color = Ink.Soft, modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
+            problem?.let { item(key = "problem") { Text(it, style = MaterialTheme.typography.bodyMedium, color = Ink.Rose, modifier = Modifier.padding(horizontal = PAGE, vertical = 8.dp)) } }
+            if (total > 0 && checked < total) item(key = "busy") {
+                Row(Modifier.padding(horizontal = PAGE, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Ring(checked.toFloat() / total)
+                    Text("Looking at $checked of $total", style = MaterialTheme.typography.bodyMedium, color = Ink.Soft)
+                }
+            }
+            if (total >= 0 && checked == total && found.isEmpty()) item(key = "done") {
+                Empty(Ic.Check, if (total == 0) "All tidy" else "That's all for now", if (total == 0) "Every song has a clean name, an album and a cover." else "No other suggestions. You can still edit any song by hand.")
+            }
+            items(found, key = { it.song.id }) { s ->
+                Row(Modifier.animateItem().fillMaxWidth().padding(start = PAGE, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(s.art, s.title, Modifier.size(64.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                        Text(s.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOf(s.artist, s.album).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (s.sure) "Was: ${s.song.title}" else "Check this one. Was: ${s.song.title}",
+                            style = MaterialTheme.typography.bodySmall, color = if (s.sure) Ink.Faint else Ink.Rose, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconTap(Ic.Close, "Skip", tint = Ink.Soft, size = 20.dp) { found.remove(s) }
+                    IconTap(Ic.Check, "Use this", tint = Ink.Ice) { model.library.tidy(listOf(s)); found.remove(s) }
                 }
             }
         }
@@ -239,10 +289,10 @@ fun NtsPage(model: AppModel, onBack: () -> Unit) {
             BackBar(onBack, "NTS account")
             Empty(
                 Ic.Check, "Connected to NTS",
-                "Heart an episode here and it's saved on NTS too. Take the heart off and it goes there as well. Episodes you save on NTS show up when you open Sillon, or when you pull down on Liked.",
+                "Heart an episode here and it's saved on NTS too. Take the heart off and it goes there as well. Episodes you save on NTS show up when you open Sillon, or when you pull down on a list.",
             ) {
                 val at by nts.syncedAt.collectAsStateNow()
-                Pill(if (model.refreshing) "Syncing…" else "Sync now", solid = true, onClick = model::refreshLiked)
+                Pill(if (model.refreshing) "Syncing…" else "Sync now", solid = true, onClick = model::refresh)
                 if (at > 0) Text(
                     "Last synced ${DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(at)) 0 else DateUtils.FORMAT_SHOW_DATE)}",
                     style = MaterialTheme.typography.bodySmall, color = Ink.Faint, modifier = Modifier.padding(top = 12.dp, bottom = 20.dp),

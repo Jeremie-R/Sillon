@@ -62,6 +62,8 @@ fun RadioScreen(model: AppModel) {
     val favourites by model.favourites.collectAsStateNow()
     val mixtapes by model.mixtapes.collectAsStateNow()
     val playing by model.playing.collectAsStateNow()
+    val liked by model.liked.collectAsStateNow()
+    val progress by model.downloads.collectAsStateNow()
     val likedUrls by model.likedUrls.collectAsStateNow()
     var source by rememberSaveable { mutableIntStateOf(0) }
     var episodes by remember { mutableStateOf<List<Episode>?>(null) }
@@ -78,13 +80,13 @@ fun RadioScreen(model: AppModel) {
     LaunchedEffect(source, attempt) {
         episodes = null
         failed = false
-        runCatching { if (source == 0) NtsApi.recent() else NtsApi.picks() }.onSuccess { episodes = it }.onFailure { failed = true }
+        if (source != LIKED) runCatching { if (source == ADDED) NtsApi.recent() else NtsApi.picks() }.onSuccess { episodes = it }.onFailure { failed = true }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
+    val saved = liked.orEmpty().filter { it.isEpisode }
+    Refreshable(model, onRefresh = { attempt++ }) { LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
         item(key = "title") {
             PageTitle("Radio") {
-                IconTap(Ic.Search, "Search episodes") { model.open(Page.Search) }
                 IconTap(Ic.Plus, "Add a station") { model.sheet = Sheet.NewStation }
             }
         }
@@ -110,14 +112,29 @@ fun RadioScreen(model: AppModel) {
         item(key = "episodes") {
             Column {
                 SectionTitle("NTS episodes")
-                Tabs(listOf("Just added", "NTS picks"), source) { source = it }
+                Tabs(listOf("Liked", "Just added", "NTS picks"), source) { source = it }
             }
         }
         if (failed) item(key = "failed") {
             Empty(Ic.Radio, "NTS isn't answering", "Check your connection and try again.") { Pill("Try again") { attempt++ } }
         }
         items(episodes.orEmpty(), key = { it.url }) { EpisodeRow(model, it, it.url in likedUrls, playing) }
-        if (source == 0 && !episodes.isNullOrEmpty()) item(key = "more") {
+        if (source == LIKED && liked != null) {
+            if (saved.isEmpty()) item(key = "none") {
+                Empty(Ic.Heart, "No liked shows yet", "Tap the heart on a show, even while it's on air, to hear it again later.")
+            }
+            items(saved, key = { "saved${it.id}" }) { song ->
+                val queue = saved.filter { !it.track.pending }
+                MediaRow(
+                    song.title, song.line(), song.cover, Modifier.animateItem(), playing = playing.trackId == song.id, dim = song.track.pending,
+                    onLongClick = { model.sheet = Sheet.SongMenu(song) }, onClick = { if (!song.track.pending) model.player.play(queue, queue.indexOf(song)) },
+                ) {
+                    DownloadState(song, progress[song.id], { model.download(listOf(song)) }) { model.app.downloads.cancel(song.id) }
+                    IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song) }
+                }
+            }
+        }
+        if (source == ADDED && !episodes.isNullOrEmpty()) item(key = "more") {
             Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) {
                 Pill("Show more") {
                     scope.launch {
@@ -127,9 +144,11 @@ fun RadioScreen(model: AppModel) {
                 }
             }
         }
-    }
+    } }
 }
 
+private const val LIKED = 0
+private const val ADDED = 1
 private val HOUR = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable

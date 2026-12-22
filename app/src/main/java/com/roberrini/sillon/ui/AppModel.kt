@@ -14,8 +14,10 @@ import com.roberrini.sillon.App
 import com.roberrini.sillon.data.Album
 import com.roberrini.sillon.data.Playlist
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.net.AlbumLinks
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.NtsApi
+import com.roberrini.sillon.net.OnlineAlbum
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.TracklistEntry
 import com.roberrini.sillon.playback.Outputs
@@ -41,7 +43,10 @@ sealed interface Page {
     data class PlaylistPage(val id: Long) : Page
     data class ArtistPage(val name: String) : Page
     data class ShowPage(val alias: String, val name: String) : Page
-    data object Search : Page
+    /** The playlist that keeps itself: everything with a heart. */
+    data object Liked : Page
+    /** An album on YouTube Music, by its id there. */
+    data class OnlineAlbum(val id: String) : Page
     data object Settings : Page
     data object Tidy : Page
     data object Nts : Page
@@ -82,17 +87,18 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val onAir = PlaybackService.onAir
     val downloads = app.downloads.progress
 
-    var tab by mutableStateOf(0)
+    var tab by mutableStateOf(LIBRARY)
+    /** Goes up when you tap Search, which puts the cursor in the box. */
+    var searchTaps by mutableStateOf(0)
     val pages = mutableStateListOf<Page>()
     var sheet by mutableStateOf<Sheet?>(null)
     var playerOpen by mutableStateOf(false)
 
-    val songs = dao.songsOnPhone().keep(null)
+    val songs = dao.library().keep(null)
     val albums = dao.albums().keep(emptyList())
     val playlists = dao.playlists().keep(emptyList())
     val artists = dao.artists().keep(emptyList())
     val liked = dao.liked().keep(null)
-    val heard = dao.heard().keep(emptyList())
     val likedUrls = dao.likedUrls().map { it.toSet() }.keep(emptySet())
     val favourites = app.stations.favourites
     val mixtapes = app.stations.nts
@@ -130,12 +136,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var refreshing by mutableStateOf(false)
         private set
 
-    /** For pulling down on Liked and for the button on the NTS page. */
-    fun refreshLiked() {
+    /** For pulling down on a list and for the button on the NTS page. */
+    fun refresh() {
         if (refreshing) return
         refreshing = true
+        library.rescan()
         viewModelScope.launch {
             try {
+                launch { PlaybackService.refreshOnAir() }
                 runCatching { library.refreshPending() }
                 if (!app.nts.connected.value) return@launch
                 val added = runCatching { library.syncNts(now = true) }.getOrNull()
@@ -201,19 +209,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         app.downloads.start(wanted.map { it.id })
     }
 
-    /** One question is enough: Android's when it will ask, or ours. */
+    /** One question is enough: Android's when it will ask, or ours. Without a file there is nothing to lose, so none. */
     fun askDelete(songs: List<Song>) = viewModelScope.launch {
-        val asks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { library.systemWillAsk(songs) }
+        val asks = songs.none { it.onPhone } || kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { library.systemWillAsk(songs) }
         if (asks) delete(songs) else sheet = Sheet.Delete(songs)
     }
 
     fun delete(songs: List<Song>) {
         val ids = songs.map { it.id }
-        library.deleteFiles(ids)
+        library.delete(ids)
     }
 
     /** Text shared from another app: a YouTube or NTS link, or a song from Now Playing. */
     fun receive(text: String) = viewModelScope.launch {
+        if (AlbumLinks.isAlbum(text)) {
+            library.messages.emit("Looking up the album…")
+            val hits = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AlbumLinks.find(text) } }
+            hits.getOrNull()?.firstOrNull()?.let { return@launch open(Page.OnlineAlbum(it.id)) }
+            library.messages.emit(if (hits.isFailure) "Couldn't read that link" else "YouTube Music doesn't have that album")
+            return@launch
+        }
         val nts = NtsApi.parseUrl(text)
         val youtube = Regex("https?://\\S*(?:youtube\\.com|youtu\\.be)/\\S+").find(text)?.value
         when {
@@ -233,9 +248,43 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 if (name != null) library.likeNamed(name.title, name.artist) else library.messages.emit("Nothing to save in that")
             }
         }
-        tab = 1
-        pages.clear()
+        showLiked()
     }
 
-    suspend fun albumNow(id: Long) = dao.watchAlbum(id).first()
+    fun showLiked() {
+        tab = LIBRARY
+        pages.clear()
+        pages.add(Page.Liked)
+    }
+
+    private val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+
+    /** Your own cleanup rule, for Tidy up. */
+    var wish by mutableStateOf(prefs.getString("wish", null).orEmpty())
+        private set
+
+    fun saveWish(text: String) {
+        wish = text.trim()
+        prefs.edit().putString("wish", wish).apply()
+    }
+
+    /** Downloads a whole album and opens it, so you see its songs arrive. */
+    fun download(album: OnlineAlbum) = viewModelScope.launch {
+        val (id, songs) = library.keep(album)
+        app.downloads.start(dao.songs(songs).associateBy { it.id }.let { known -> songs.filter { known[it]?.onPhone == false } })
+        pages.remove(Page.OnlineAlbum(album.hit.id))
+        open(Page.AlbumPage(id))
+    }
+
+    suspend fun play(album: OnlineAlbum, from: Int, shuffle: Boolean = false) {
+        val ids = album.songs.map { library.keep(it) }
+        val known = dao.songs(ids).associateBy { it.id }
+        player.play(ids.mapNotNull(known::get), from, shuffle)
+    }
+
+    companion object {
+        const val SEARCH = 0
+        const val LIBRARY = 1
+        const val RADIO = 2
+    }
 }

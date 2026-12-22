@@ -1,9 +1,11 @@
 package com.roberrini.sillon
 
+import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.data.Track
 import com.roberrini.sillon.library.Screenshots
 import com.roberrini.sillon.library.SongName
 import com.roberrini.sillon.library.Tidy
+import com.roberrini.sillon.net.Match
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.StreamResolver
 import org.junit.Assert.assertEquals
@@ -39,5 +41,20 @@ class NamesTest {
         assertEquals("Miles Davis" to "So What - Live", Tidy.split("So What - Live", "Miles Davis"))
         // Real brackets stay too.
         assertEquals("Time (You and I)", Tidy.clean("Time (You and I)"))
+    }
+
+    @Test fun keepsNamesThatAreFine() {
+        fun named(title: String, artist: String, found: Match?) =
+            Tidy.named(Song(Track(title = title, artist = artist), null, null), found, null).let { "${it.title} | ${it.artist} | ${it.album}" }
+        assertEquals("Oi Toli | merope | Oi Toli", named("Oi Toli", "merope", Match("Oi Toli (with Bert Cools)", "merope", "Oi Toli (with Bert Cools & Others)", null)))
+        assertEquals("BESO | ROSALÍA | RR", named("BESO", "ROSALÍA", Match("BESO", "ROSALÍA & Rauw Alejandro", "RR", null)))
+        assertEquals("Midnight City | M83 | Hurry up", named("M83 'Midnight City' Official video", "M83", Match("Midnight City", "M83", "Hurry up", null)))
+        assertEquals("Deeper | Nelson Freitas | ", named("Nelson Freitas - Deeper (Lyrics).mp3", "", null))
+    }
+
+    @Test fun searchesYourSongs() {
+        val song = Song(Track(title = "Mio Cristo Piange Diamanti", artist = "ROSALÍA"), "LUX", null)
+        for (q in listOf("rosalia lux", "Rosalía", "diamanti mio", "lux cristo")) assertTrue(q, Tidy.matches(song, q))
+        for (q in listOf("rosalia motomami", " - ", "björk")) assertFalse(q, Tidy.matches(song, q))
     }
 }

@@ -16,7 +16,7 @@ class ExtractorLiveTest {
         assertTrue(s.bitrateKbps >= 128)
     }
 
-    /** Without the check in Extractor, about four in ten of these stop after 80 seconds with a 403. */
+    /** Without the check in Extractor, about one in four of these stops after 80 seconds with a 403. */
     @Test fun youtubeServesWholeSongs() {
         assumeTrue(System.getProperty("live") == "true")
         for (id in listOf("9rD3zdscDRQ", "FhKBbsTspJA", "LfgNorryffc", "J7p4bzqLvCw", "dBTs2rqiMVc", "HTAXAjkVhxs", "Tb0MC0jFv6M", "7m1L5fdUAXM")) {
