@@ -65,6 +65,7 @@ import com.roberrini.sillon.BuildConfig
 import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.library.Screenshots
 import com.roberrini.sillon.library.SongName
+import com.roberrini.sillon.library.Pattern
 import com.roberrini.sillon.library.Suggestion
 import com.roberrini.sillon.library.Tidy
 import com.roberrini.sillon.library.Wish
@@ -186,33 +187,41 @@ fun TidyPage(model: AppModel, onBack: () -> Unit) {
     var checked by remember { mutableIntStateOf(0) }
     var total by remember { mutableIntStateOf(-1) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var pattern by remember { mutableStateOf<Pattern?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { possible = Wish.possible() }
     LaunchedEffect(library != null, possible, run) {
         val songs = library?.filter { it.onPhone } ?: return@LaunchedEffect
-        val rule = Wish(model.wish).takeIf { it.text.isNotEmpty() && (possible ?: return@LaunchedEffect) }
+        val rule = model.wish.takeIf { it.isNotEmpty() && (possible ?: return@LaunchedEffect) }
         found.clear()
         checked = 0
         problem = null
+        pattern = null
+        if (rule != null) runCatching { Wish.read(rule, songs.map { it.artist }.distinct()) }
+            .onSuccess {
+                pattern = it
+                if (it == null) problem = "I couldn't make a rule out of that. Say what the title, the artist or the album should be, and for which songs."
+            }
+            .onFailure {
+                if (it is CancellationException) throw it
+                Log.w("Sillon", "No answer from the model", it)
+                problem = "The AI on this phone isn't ready yet. Try again later."
+            }
         val names = model.app.scanner.fileNames()
         // Your own rule can be about any song. Without one, only songs that lack something are looked up.
-        val all = if (rule != null) songs else songs.filter(Tidy::isMessy)
+        val all = if (pattern != null) songs else songs.filter(Tidy::isMessy)
         total = all.size
-        if (rule != null) runCatching { Wish.prepare() }.onFailure { problem = "The AI on this phone isn't ready yet. Try again later." }
         for (song in all) {
             val file = names[song.track.localUri].orEmpty()
             val own = if (Tidy.isMessy(song)) Tidy.suggest(song, file) else null
-            val yours = if (rule != null && problem == null) runCatching { rule.apply(song, file) }
-                .onFailure { if (it is CancellationException) throw it else Log.w("Sillon", "No answer from the model", it) }.getOrNull() else null
-            (yours?.let { it.copy(art = it.art ?: own?.art) } ?: own)?.let(found::add)
+            (pattern?.apply(song, own) ?: own)?.let(found::add)
             checked++
         }
     }
 
     Column {
-        val sure = found.filter { it.sure }
         BackBar(onBack, "Tidy up") {
-            if (sure.size > 1) Pill("Fix ${sure.size}", Modifier.padding(end = 8.dp)) { model.library.tidy(sure); found.removeAll(sure) }
+            if (found.size > 1) Pill("Fix ${found.size}", Modifier.padding(end = 8.dp)) { model.library.tidy(found.toList()); found.clear() }
         }
         LazyColumn(Modifier.imePadding(), contentPadding = PaddingValues(bottom = BOTTOM)) {
             item(key = "wish") {
@@ -246,6 +255,14 @@ fun TidyPage(model: AppModel, onBack: () -> Unit) {
                     )
                 }
             }
+            pattern?.let { p ->
+                item(key = "pattern") {
+                    Column(Modifier.padding(horizontal = PAGE, vertical = 8.dp)) {
+                        Text("Understood as", style = MaterialTheme.typography.labelSmall, color = Ink.Soft)
+                        Text(p.says(), style = MaterialTheme.typography.bodyMedium, color = Ink.Ice, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+            }
             problem?.let { item(key = "problem") { Text(it, style = MaterialTheme.typography.bodyMedium, color = Ink.Rose, modifier = Modifier.padding(horizontal = PAGE, vertical = 8.dp)) } }
             if (total > 0 && checked < total) item(key = "busy") {
                 Row(Modifier.padding(horizontal = PAGE, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -263,8 +280,7 @@ fun TidyPage(model: AppModel, onBack: () -> Unit) {
                         Text(s.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOf(s.artist, s.album).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Ink.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (s.sure) "Was: ${s.song.title}" else "Check this one. Was: ${s.song.title}",
-                            style = MaterialTheme.typography.bodySmall, color = if (s.sure) Ink.Faint else Ink.Rose, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            "Was: ${s.song.title}", style = MaterialTheme.typography.bodySmall, color = Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                     IconTap(Ic.Close, "Skip", tint = Ink.Soft, size = 20.dp) { found.remove(s) }

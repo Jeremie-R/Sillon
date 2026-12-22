@@ -2,7 +2,6 @@ package com.roberrini.sillon
 
 import com.roberrini.sillon.library.ShowName
 import com.roberrini.sillon.library.Shows
-import com.roberrini.sillon.library.Wish
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,11 +42,5 @@ class ShowsTest {
         assertTrue(Shows.isDay(Shows.title(ShowName("x"), LocalDate.of(2025, 8, 6))))
         assertFalse(Shows.isDay("6 Underground"))
         assertEquals("Catalogue 991399", Shows.undated("Catalogue 991399"))
-    }
-
-    @Test fun modelAnswers() {
-        assertEquals(Triple("6 Aug 2025", "Flo & NTS", "The Breakfast Show"), Wish.read("title: 6 Aug 2025\nartist: Flo & NTS\nalbum: The Breakfast Show"))
-        assertEquals(Triple("Deeper", "", ""), Wish.read("**title:** Deeper\n**artist:**\n**album:**"))
-        assertNull(Wish.read("I can't do that."))
     }
 }

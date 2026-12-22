@@ -62,14 +62,15 @@ class Scanner(private val context: Context, private val dao: LibraryDao, private
 
     private suspend fun add(f: Found) {
         val cover = embeddedCover(Uri.parse(f.uri))
+        val (artist, owner) = Tags.names(context, Uri.parse(f.uri))
         val albumId = f.album?.let { name ->
-            dao.albumNamed(name)?.id ?: dao.insert(Album(title = name, artist = f.artist, art = cover, addedAt = f.addedAt))
+            dao.albumNamed(name)?.id ?: dao.insert(Album(title = name, artist = owner ?: artist ?: f.artist, art = cover, addedAt = f.addedAt))
         }
         if (albumId != null && cover != null) dao.fillAlbumArt(albumId, cover)
         val albumArt = albumId?.let { dao.album(it)?.art }
         dao.insert(
             Track(
-                title = f.title, artist = f.artist, albumId = albumId, albumPos = f.number, durationMs = f.durationMs,
+                title = f.title, artist = artist ?: f.artist, albumId = albumId, albumPos = f.number, durationMs = f.durationMs,
                 localUri = f.uri, art = cover.takeIf { it != albumArt }, addedAt = f.addedAt,
             ),
         )

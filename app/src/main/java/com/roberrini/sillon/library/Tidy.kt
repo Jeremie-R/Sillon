@@ -16,8 +16,6 @@ data class Suggestion(
     /** Shows by different hosts share an album, so that has its own artist. */
     val albumArtist: String = artist,
     val day: LocalDate? = null,
-    /** False when it has words that weren't in the song. Those are never accepted in bulk. */
-    val sure: Boolean = true,
 ) {
     val changes get() = title != song.title || artist != song.artist || album != song.albumTitle.orEmpty() || (song.cover == null && art != null)
 }
