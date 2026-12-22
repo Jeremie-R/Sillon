@@ -306,6 +306,7 @@ class PlaybackService : MediaSessionService() {
             delay(10_000)
             if (player.isPlaying) {
                 remember()
+                player.currentMediaItem?.mediaId?.let { if (player.currentPosition > 5_000 || Items.stationId(it) != null) app.recents.add(it) }
                 updateWidget()
             }
         }

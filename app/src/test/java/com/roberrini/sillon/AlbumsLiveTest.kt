@@ -24,7 +24,9 @@ class AlbumsLiveTest {
         val found = Tidy.find("M83 'Midnight City' Official video", "M83", "https://www.youtube.com/watch?v=dX3k_QDnzHE", 244_000)
         assertEquals("Midnight City", found?.title)
         // A name people gave it: the length and the artist say it is the same song.
-        assertEquals("HOLY GHOST" to "CLARITY OF MIND", Tidy.find("HOLY GHOST FIRE", "OMAH LAY", null, 186_000)?.let { it.title to it.album })
+        // YouTube Music answers with the song or with its extended version, depending on the moment.
+        val named = Tidy.find("HOLY GHOST FIRE", "OMAH LAY", null, 186_000)
+        assertTrue("$named", named!!.title.startsWith("HOLY GHOST") && named.album.startsWith("CLARITY OF MIND"))
         assertNotNull(Tidy.find("Midnight City", "M83", null, 244_000))
         assertNull(Tidy.find("A song that nobody made 1234", "Nobody At All 987", null, 200_000))
     }

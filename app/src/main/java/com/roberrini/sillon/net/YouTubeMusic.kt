@@ -13,7 +13,7 @@ class OnlineAlbum(val hit: AlbumHit, val songs: List<OnlineSong>)
 
 /** What YouTube Music's own page knows about a song: its album and square cover. All calls block. */
 object YouTubeMusic {
-    class Hit(val match: Match, val durationMs: Long)
+    class Hit(val match: Match, val durationMs: Long, val id: String?)
 
     private const val BASE = "https://music.youtube.com/youtubei/v1"
     private const val SONGS_ONLY = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
@@ -32,7 +32,7 @@ object YouTubeMusic {
         ask("search", JSONObject().put("query", query).put("params", SONGS_ONLY)).all("musicResponsiveListItemRenderer").take(8).mapNotNull { row ->
             val columns = row.getJSONArray("flexColumns").all("text").toList()
             val line = columns.getOrNull(1)?.runs() ?: return@mapNotNull null
-            match(columns[0].runs(), line, row)?.let { Hit(it, line.firstNotNullOfOrNull { run -> length(run.optString("text")) } ?: 0) }
+            match(columns[0].runs(), line, row)?.let { Hit(it, line.firstNotNullOfOrNull { run -> length(run.optString("text")) } ?: 0, row.optJSONObject("playlistItemData")?.optString("videoId")) }
         }.toList()
 
     fun albums(query: String): List<AlbumHit> =
@@ -55,13 +55,37 @@ object YouTubeMusic {
             val columns = row.getJSONArray("flexColumns").all("text").toList()
             val seconds = row.optJSONArray("fixedColumns")?.all("text")?.firstNotNullOfOrNull { t -> t.runs().firstNotNullOfOrNull { length(it.optString("text")) } }
             OnlineSong(
-                url = "https://music.youtube.com/watch?v=$video", title = columns[0].runs().joinToString("") { it.optString("text") },
+                url = page(video), title = columns[0].runs().joinToString("") { it.optString("text") },
                 artist = columns.getOrNull(1)?.runs()?.joinToString("") { it.optString("text") }.orEmpty().ifEmpty { hit.artist },
                 durationMs = seconds ?: 0, artUrl = hit.art,
             )
         }.toList()
         return OnlineAlbum(hit, songs)
     }
+
+    /** What is popular now in the country you are in. */
+    fun trending(): List<OnlineSong> {
+        val list = ask("browse", JSONObject().put("browseId", "FEmusic_explore")).all("musicCarouselShelfRenderer")
+            .firstOrNull { shelf -> shelf.getJSONObject("header").all("title").any { t -> t.runs().any { it.optString("text") == "Trending" } } } ?: return emptyList()
+        return list.all("musicResponsiveListItemRenderer").mapNotNull { row ->
+            val id = row.all("watchEndpoint").firstOrNull()?.optString("videoId")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val columns = row.getJSONArray("flexColumns").all("text").toList()
+            OnlineSong(page(id), columns[0].runs().joinToString("") { it.optString("text") }, columns.getOrNull(1)?.runs().orEmpty().let(::byline), 0, cover(row))
+        }.toList()
+    }
+
+    /** Songs that go with this one, as YouTube Music would play them after it. Without the song itself, and without ordinary videos. */
+    fun radio(id: String): List<OnlineSong> =
+        ask("next", JSONObject().put("videoId", id).put("playlistId", "RDAMVM$id")).all("playlistPanelVideoRenderer").mapNotNull { row ->
+            val video = row.optString("videoId").takeIf { it.isNotEmpty() && it != id } ?: return@mapNotNull null
+            val song = match(row.runs("title"), row.runs("longBylineText"), row) ?: return@mapNotNull null
+            OnlineSong(page(video), song.title, song.artist, row.runs("lengthText").firstNotNullOfOrNull { length(it.optString("text")) } ?: 0, song.art)
+        }.toList()
+
+    private fun page(id: String) = "https://music.youtube.com/watch?v=$id"
+
+    /** "ROSALÍA & Björk • LUX • 2025" starts with who made it. */
+    private fun byline(line: List<JSONObject>) = line.takeWhile { it.optString("text") != " • " }.joinToString("") { it.optString("text") }
 
     /** Shared album links name a playlist, which leads to the album. */
     fun albumOfList(list: String): String =
@@ -73,7 +97,7 @@ object YouTubeMusic {
         val album = line.firstOrNull { it.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty().startsWith("MPRE") }
         return Match(
             title = title.joinToString("") { it.optString("text") },
-            artist = line.takeWhile { it.optString("text") != " • " }.joinToString("") { it.optString("text") },
+            artist = byline(line),
             album = album?.optString("text") ?: return null,
             art = cover(row),
         )

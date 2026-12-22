@@ -108,8 +108,9 @@ data class Song(
     val isEpisode get() = track.kind == Track.EPISODE
     val isLong get() = isEpisode || track.durationMs >= LONG_MS
 
-    /** A show is named by its date, which says little without the show. */
-    val by get() = if (albumTitle != null && Shows.isDay(title)) "$albumTitle · $artist" else artist
+    /** Filed as an episode of a show: named by its date, which says little without the show. */
+    val isShow get() = albumTitle != null && Shows.isDay(title)
+    val by get() = if (isShow) "$albumTitle · $artist" else artist
 }
 
 data class AlbumWithCount(@Embedded val album: Album, val count: Int)
@@ -146,6 +147,9 @@ interface LibraryDao {
 
     @Query("$SONGS WHERE t.id IN (:ids)")
     suspend fun songs(ids: List<Long>): List<Song>
+
+    @Query("$SONGS WHERE t.id IN (:ids)")
+    fun watchAll(ids: List<Long>): Flow<List<Song>>
 
     @Query("$SONGS WHERE t.remoteUrl = :url")
     fun watchRemote(url: String): Flow<Song?>

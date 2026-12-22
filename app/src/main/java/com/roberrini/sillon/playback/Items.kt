@@ -109,6 +109,20 @@ class StationBook(private val dao: LibraryDao, scope: CoroutineScope) {
             ?: dao.stations().first().firstOrNull { it.id == id }?.let(Station::from)
 }
 
+/** What you listened to last, newest first, as queue entries. Songs you skip within seconds don't count. */
+class Recents(context: Context, queue: QueueStore) {
+    private val prefs = context.getSharedPreferences("recents", Context.MODE_PRIVATE)
+    val ids = MutableStateFlow(
+        prefs.getString("ids", null)?.split('\n') ?: listOfNotNull(queue.load()?.let { it.ids.getOrNull(it.index) }),
+    )
+
+    fun add(id: String) {
+        if (ids.value.firstOrNull() == id) return
+        ids.value = (listOf(id) + (ids.value - id)).take(60)
+        prefs.edit { putString("ids", ids.value.joinToString("\n")) }
+    }
+}
+
 /** The last queue, so the app, the widget and the headset button can pick up where you stopped. */
 class QueueStore(context: Context) {
     class Saved(val ids: List<String>, val index: Int, val positionMs: Long)

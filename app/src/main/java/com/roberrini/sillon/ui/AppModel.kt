@@ -20,6 +20,7 @@ import com.roberrini.sillon.net.NtsApi
 import com.roberrini.sillon.net.OnlineAlbum
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.TracklistEntry
+import com.roberrini.sillon.playback.Items
 import com.roberrini.sillon.playback.Outputs
 import com.roberrini.sillon.playback.PlaybackService
 import com.roberrini.sillon.playback.PlayerConnection
@@ -87,9 +88,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val onAir = PlaybackService.onAir
     val downloads = app.downloads.progress
 
-    var tab by mutableStateOf(LIBRARY)
-    /** Goes up when you tap Search, which puts the cursor in the box. */
-    var searchTaps by mutableStateOf(0)
+    var tab by mutableStateOf(DISCOVER)
+    /** Goes up when you tap Discover while you are there, which takes you back to its start. */
+    var discoverTaps by mutableStateOf(0)
+    val discover = Discover(app, viewModelScope)
     val pages = mutableStateListOf<Page>()
     var sheet by mutableStateOf<Sheet?>(null)
     var playerOpen by mutableStateOf(false)
@@ -102,6 +104,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val likedUrls = dao.likedUrls().map { it.toSet() }.keep(emptySet())
     val favourites = app.stations.favourites
     val mixtapes = app.stations.nts
+
+    val recents: StateFlow<List<Recent>> = app.recents.ids.flatMapLatest { ids ->
+        // NTS 1 has its own card on that page.
+        val shown = ids - "station:nts1"
+        val stations = shown.mapNotNull(Items::stationId).mapNotNull { app.stations.find(it) }.associateBy { it.id }
+        dao.watchAll(shown.mapNotNull(Items::trackId)).map { Recent.of(shown, it, stations) }
+    }.keep(emptyList())
 
     /** The database row behind the playing track, so hearts and edits show at once. */
     val currentSong: StateFlow<Song?> = playing.map { it.trackId }.distinctUntilChanged()
@@ -194,6 +203,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun play(song: OnlineSong) = viewModelScope.launch { songOf(song)?.let { player.play(listOf(it)) } }
 
+    /** The rest of the list plays after it. */
+    fun play(songs: List<OnlineSong>, from: Int) = viewModelScope.launch {
+        val ids = songs.map { library.keep(it) }
+        val known = dao.songs(ids).associateBy { it.id }
+        player.play(ids.mapNotNull(known::get), from)
+    }
+
     fun menu(song: OnlineSong) = viewModelScope.launch { songOf(song)?.let { sheet = Sheet.SongMenu(it) } }
 
     fun menu(episode: Episode) = viewModelScope.launch {
@@ -283,7 +299,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        const val SEARCH = 0
+        const val DISCOVER = 0
         const val LIBRARY = 1
         const val RADIO = 2
     }

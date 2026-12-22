@@ -70,13 +70,13 @@ fun LibraryScreen(model: AppModel) {
         if (picked.value.isNotEmpty()) {
             SelectionBar(model, songs.orEmpty().filter { it.id in picked.value }) { picked.value = emptySet() }
         } else {
-            Tabs(listOf("Songs", "Albums", "Playlists", "Artists"), pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
+            Tabs(listOf("Playlists", "Albums", "Songs", "Artists"), pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
         }
         HorizontalPager(pager, Modifier.weight(1f), verticalAlignment = Alignment.Top, userScrollEnabled = picked.value.isEmpty()) { page ->
             when (page) {
-                0 -> Refreshable(model) { SongsTab(model, songs, picked.value) { picked.value = it } }
+                0 -> PlaylistsTab(model)
                 1 -> AlbumsTab(model)
-                2 -> PlaylistsTab(model)
+                2 -> Refreshable(model) { SongsTab(model, songs, picked.value) { picked.value = it } }
                 else -> ArtistsTab(model)
             }
         }
@@ -173,7 +173,7 @@ private fun NoMusic(model: AppModel) {
     if (!model.app.scanner.allowed) {
         AllowAccess(model)
     } else {
-        Empty(Ic.Note, "No songs yet", "Add audio files, or tap a heart in Search or Radio.") {
+        Empty(Ic.Note, "No songs yet", "Add audio files, or tap a heart in Discover or Radio.") {
             Pill("Add files", icon = Ic.Plus, solid = true) { pick.launch(arrayOf("audio/*")) }
         }
     }

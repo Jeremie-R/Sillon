@@ -22,6 +22,7 @@ Built with Kotlin and Jetpack Compose. No account, no ads, no tracking.
 - **Your library, editable.** Change titles, artists, covers and track order, move songs between albums like folders, and delete files. Edits are written into the files, so other apps see them too.
 - **Tidy up.** It suggests a clean name, the album and its cover, and you accept or skip. NTS shows get an album per show, the host as the artist and the date as the title. If you want something else, write it in your own words: the phone's own AI model (Gemini Nano, where there is one) reads your rule once, shows what it understood, and nothing leaves the phone for it.
 - **Whole albums.** Paste or share an album link from Amazon Music, Spotify, Apple Music or YouTube Music, and Sillon finds the album on YouTube Music, to play or download with its cover. Only the album's name is read from the link.
+- **Discover.** What you played last, the show on NTS 1, NTS's picks, what is trending on YouTube Music, and songs that go with the ones you play and like. It needs no account: YouTube Music is only asked what goes with a few songs. The box at the top searches your library, the NTS archive and YouTube at once.
 - **Radio.** NTS 1 and 2 with the show that is on, the NTS mixtapes, FIP, KEXP, dublab, Radio Paradise, BBC and any address you add.
 - **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Sign in to NTS and your saved episodes stay the same here and there. What you like also shows up in your library and in a Liked playlist that fills itself. Pull down to sync right away.
 - **Songs you hear.** Choose a screenshot of your Pixel's Now Playing favourites, or share it to Sillon, and the songs are added, ready to play. The picture is read on the phone and needs no permission.
@@ -42,7 +43,7 @@ Without a `keystore.properties` the APK is signed with your debug key, so keep b
 
 ## Limits
 
-- Version 0.3, made for my own Pixel 10 Pro. 64-bit ARM phones only.
+- Version 0.4, made for my own Pixel 10 Pro. 64-bit ARM phones only.
 - Casting and Bluetooth switching haven't been tried on real speakers yet.
 - Now Playing has no way in for other apps, so its favourites come from screenshots. You can also share one song at a time from it.
 - NTS has no public way in either. You sign in on its own page, and Sillon then opens episode pages out of sight and presses their save button. It never sees your password.

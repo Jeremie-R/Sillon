@@ -152,7 +152,7 @@ private const val ADDED = 1
 private val HOUR = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
-private fun LiveCard(station: Station, show: OnAir?, playing: Playing, liked: Boolean, modifier: Modifier, onLike: () -> Unit, onClick: () -> Unit) {
+fun LiveCard(station: Station, show: OnAir?, playing: Playing, liked: Boolean, modifier: Modifier, onLike: () -> Unit, onClick: () -> Unit) {
     val on = playing.stationId == station.id
     Box(
         modifier.height(228.dp).clip(RoundedCornerShape(22.dp)).background(Ink.Raised)

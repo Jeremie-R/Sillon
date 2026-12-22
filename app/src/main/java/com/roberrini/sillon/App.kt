@@ -15,6 +15,7 @@ import com.roberrini.sillon.net.Http
 import com.roberrini.sillon.net.NtsAccount
 import com.roberrini.sillon.net.StreamResolver
 import com.roberrini.sillon.playback.QueueStore
+import com.roberrini.sillon.playback.Recents
 import com.roberrini.sillon.playback.StationBook
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val downloads by lazy { Downloads(this) }
     val stations by lazy { StationBook(dao, scope) }
     val queueStore by lazy { QueueStore(this) }
+    val recents by lazy { Recents(this, queueStore) }
 
     override fun onCreate() {
         super.onCreate()

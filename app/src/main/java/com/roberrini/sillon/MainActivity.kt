@@ -99,6 +99,7 @@ import com.roberrini.sillon.ui.AlbumPage
 import com.roberrini.sillon.ui.AppModel
 import com.roberrini.sillon.ui.ArtistPage
 import com.roberrini.sillon.ui.Cover
+import com.roberrini.sillon.ui.DiscoverScreen
 import com.roberrini.sillon.ui.Ic
 import com.roberrini.sillon.ui.Ink
 import com.roberrini.sillon.ui.IconTap
@@ -113,7 +114,6 @@ import com.roberrini.sillon.ui.PlaylistPage
 import com.roberrini.sillon.ui.RadioScreen
 import com.roberrini.sillon.ui.ReorderPage
 import com.roberrini.sillon.ui.ScreenshotsPage
-import com.roberrini.sillon.ui.SearchScreen
 import com.roberrini.sillon.ui.SettingsPage
 import com.roberrini.sillon.ui.Sheets
 import com.roberrini.sillon.ui.ShowPage
@@ -214,7 +214,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
             holder.SaveableStateProvider(page?.toString() ?: "tab${model.tab}") {
                 when (page) {
                     null -> when (model.tab) {
-                        AppModel.SEARCH -> SearchScreen(model)
+                        AppModel.DISCOVER -> DiscoverScreen(model)
                         AppModel.LIBRARY -> LibraryScreen(model)
                         else -> RadioScreen(model)
                     }
@@ -323,14 +323,14 @@ private fun Messages(model: AppModel, modifier: Modifier) {
 @Composable
 private fun TabBar(model: AppModel) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(64.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        listOf("Search" to Ic.Search, "Library" to Ic.Library, "Radio" to Ic.Radio).forEachIndexed { i, (name, icon) ->
+        listOf("Discover" to Ic.Compass, "Library" to Ic.Library, "Radio" to Ic.Radio).forEachIndexed { i, (name, icon) ->
             val on = model.tab == i && model.pages.isEmpty()
             val tint = if (on) Ink.Text else Ink.Faint
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable {
+                    if (on && i == AppModel.DISCOVER) model.discoverTaps++
                     model.pages.clear()
                     model.tab = i
-                    if (i == AppModel.SEARCH) model.searchTaps++
                 }.padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

@@ -2,8 +2,6 @@ package com.roberrini.sillon.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,17 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,35 +29,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.data.Album
 import com.roberrini.sillon.data.Song
-import com.roberrini.sillon.library.Tidy
-import com.roberrini.sillon.net.AlbumHit
-import com.roberrini.sillon.net.AlbumLinks
 import com.roberrini.sillon.net.Episode
-import com.roberrini.sillon.net.Extractor
 import com.roberrini.sillon.net.NtsApi
 import com.roberrini.sillon.net.OnlineAlbum
-import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.YouTubeMusic
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -260,119 +240,6 @@ fun ShowPage(model: AppModel, alias: String, name: String, onBack: () -> Unit) {
             items(episodes.orEmpty(), key = { it.url }) { EpisodeRow(model, it, it.url in liked, playing) }
             if (!episodes.isNullOrEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Pill("Older episodes") { scope.launch { more() } } }
-            }
-        }
-    }
-}
-
-/** One box for everything: your music, the NTS archive and YouTube. */
-@Composable
-fun SearchScreen(model: AppModel) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val q = query.trim()
-    val songs by model.songs.collectAsStateNow()
-    val local = remember(q, songs) { if (q.length < 2) emptyList() else songs.orEmpty().filter { Tidy.matches(it, q) } }
-    var episodes by remember { mutableStateOf(emptyList<Episode>()) }
-    var online by remember { mutableStateOf(emptyList<OnlineSong>()) }
-    var albums by remember { mutableStateOf(emptyList<AlbumHit>()) }
-    var busy by remember { mutableStateOf(false) }
-    val liked by model.likedUrls.collectAsStateNow()
-    val playing by model.playing.collectAsStateNow()
-    val progress by model.downloads.collectAsStateNow()
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val list = rememberLazyListState()
-    val held by list.interactionSource.collectIsDraggedAsState()
-    var browsing by remember(q) { mutableStateOf(false) }
-    LaunchedEffect(held) {
-        if (held) {
-            browsing = true
-            keyboard?.hide()
-            focusManager.clearFocus()
-        }
-    }
-    // Results arrive one source at a time. The best ones, at the top, may well be the last.
-    LaunchedEffect(q, local.size, albums, episodes, online) { if (!browsing) list.requestScrollToItem(0) }
-
-    // Coming back to earlier results shouldn't cover them with the keyboard. Tapping Search once more brings it up.
-    val arrived = remember { model.searchTaps }
-    LaunchedEffect(model.searchTaps) {
-        if (query.isEmpty() || model.searchTaps != arrived) {
-            focus.requestFocus()
-            keyboard?.show()
-        }
-    }
-    LaunchedEffect(q) {
-        episodes = emptyList()
-        online = emptyList()
-        albums = emptyList()
-        busy = q.length >= 3
-        if (!busy) return@LaunchedEffect
-        if (AlbumLinks.isAlbum(q)) {
-            runCatching { withContext(Dispatchers.IO) { AlbumLinks.find(q) } }.onSuccess { albums = it }
-            busy = false
-            return@LaunchedEffect
-        }
-        delay(450)
-        launch { runCatching { withContext(Dispatchers.IO) { YouTubeMusic.albums(q) } }.onSuccess { albums = it.take(3) } }
-        val a = launch { runCatching { NtsApi.search(q, 6) }.onSuccess { episodes = it } }
-        val b = launch { runCatching { withContext(Dispatchers.IO) { Extractor.search(q, 10) } }.onSuccess { online = it } }
-        a.join(); b.join()
-        busy = false
-    }
-
-    Column {
-        PageTitle("Search")
-        Row(Modifier.fillMaxWidth().padding(horizontal = PAGE, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).height(50.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.09f)).padding(start = 18.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Songs, NTS shows, YouTube", style = MaterialTheme.typography.bodyLarge, color = Ink.Faint)
-                    BasicTextField(
-                        query, { query = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink.Text), cursorBrush = SolidColor(Ink.Ice),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { keyboard?.hide() },
-                    )
-                }
-                if (busy) CircularProgressIndicator(Modifier.padding(end = 14.dp).size(18.dp), color = Ink.Ice, strokeWidth = 2.dp)
-                else if (query.isNotEmpty()) IconTap(Ic.Close, "Clear", size = 20.dp, tint = Ink.Soft) { query = "" }
-            }
-        }
-        LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
-            if (local.isNotEmpty()) {
-                item(key = "h1") { SectionTitle("Yours") }
-                itemsIndexed(local.take(12), key = { _, s -> "l${s.id}" }) { i, song ->
-                    MediaRow(song.title, song.line(), song.cover, playing = playing.trackId == song.id, onLongClick = { model.sheet = Sheet.SongMenu(song) }, onClick = { model.player.play(local, i) }) {
-                        DownloadState(song, progress[song.id], { model.download(listOf(song)) }) { model.app.downloads.cancel(song.id) }
-                        IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song) }
-                    }
-                }
-            }
-            if (albums.isNotEmpty()) {
-                item(key = "h4") { SectionTitle("Albums") }
-                items(albums, key = { it.id }) { hit -> MediaRow(hit.title, hit.line, hit.art, onClick = { keyboard?.hide(); model.open(Page.OnlineAlbum(hit.id)) }) }
-            }
-            if (episodes.isNotEmpty()) {
-                item(key = "h2") { SectionTitle("NTS episodes") }
-                items(episodes, key = { it.url }) { EpisodeRow(model, it, it.url in liked, playing) }
-            }
-            if (online.isNotEmpty()) {
-                item(key = "h3") { SectionTitle("YouTube") }
-                items(online, key = { it.url }) { song ->
-                    MediaRow(song.title, "${song.artist} · ${clock(song.durationMs)}", song.artUrl, onLongClick = { model.menu(song) }, onClick = { model.play(song) }) {
-                        HeartButton(song.url in liked, size = 21.dp) { if (song.url !in liked) model.library.like(song) else model.menu(song) }
-                        IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.menu(song) }
-                    }
-                }
-            }
-            if (q.isEmpty()) item(key = "start") {
-                Empty(Ic.Search, "Find something to play", "Your library, the NTS archive and YouTube, all at once. You can also paste an album link from Amazon Music, Spotify, Apple Music or YouTube Music.")
-            }
-            if (q.length >= 3 && !busy && local.isEmpty() && episodes.isEmpty() && online.isEmpty() && albums.isEmpty()) item(key = "none") {
-                Empty(Ic.Search, "Nothing found", "Try the artist's name, or fewer words. Online results need a connection.")
             }
         }
     }
