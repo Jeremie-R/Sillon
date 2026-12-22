@@ -78,6 +78,10 @@ class NtsAccountTest {
         nts.send()
         assertEquals(listOf("new"), saved.toList())
         assertEquals(listOf("new"), nts.list()?.map { it.substringAfterLast("/") })
+        // Saved on NTS a moment later: left alone when the app just opens again, found when you ask.
+        saved += "later"
+        assertNull(nts.list())
+        assertEquals(listOf("new", "later"), nts.list(now = true)?.map { it.substringAfterLast("/") })
     }
 
     @Test fun alreadySavedIsLeftAlone() = runBlocking {

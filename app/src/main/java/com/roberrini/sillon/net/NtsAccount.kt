@@ -29,7 +29,9 @@ class NtsAccount(private val context: Context, private val scope: CoroutineScope
 
     private val prefs = context.getSharedPreferences("nts", Context.MODE_PRIVATE)
     private val lock = Mutex()
-    private var pulledAt = 0L
+
+    /** When the list on NTS was last read, or 0. */
+    val syncedAt = MutableStateFlow(prefs.getLong("syncedAt", 0))
     val listUrl = "$base/my-nts/favourites/episodes"
     val connected = MutableStateFlow(prefs.getBoolean("connected", false))
 
@@ -54,7 +56,9 @@ class NtsAccount(private val context: Context, private val scope: CoroutineScope
 
     fun signOut() {
         setConnected(false)
+        syncedAt.value = 0
         waiting = emptyMap()
+        prefs.edit { remove("syncedAt") }
         CookieManager.getInstance().removeAllCookies(null)
         WebStorage.getInstance().deleteAllData()
     }
@@ -83,10 +87,18 @@ class NtsAccount(private val context: Context, private val scope: CoroutineScope
         }
     }
 
-    /** The episodes on your NTS list, without those you just took off here. Null if it couldn't be read. */
-    suspend fun list(): List<String>? = withContext(Dispatchers.Main) {
-        if (!connected.value || System.currentTimeMillis() - pulledAt < 10 * 60_000) return@withContext null
+    fun synced() {
+        syncedAt.value = System.currentTimeMillis()
+        prefs.edit { putLong("syncedAt", syncedAt.value) }
+    }
+
+    /**
+     * The episodes on your NTS list, without those you just took off here. Null if it couldn't be read.
+     * It means loading a page of theirs, so unless you ask for it that happens at most every other minute.
+     */
+    suspend fun list(now: Boolean = false): List<String>? = withContext(Dispatchers.Main) {
         lock.withLock {
+            if (!connected.value || !now && System.currentTimeMillis() - syncedAt.value < 2 * 60_000) return@withLock null
             val links = open(listUrl) { view ->
                 when (signedIn(view)) {
                     true -> readLinks(view)
@@ -94,7 +106,7 @@ class NtsAccount(private val context: Context, private val scope: CoroutineScope
                     null -> null
                 }
             } ?: return@withLock null
-            pulledAt = System.currentTimeMillis()
+            synced()
             links.filter { waiting[it.replace(base, SITE)] != false }
         }
     }

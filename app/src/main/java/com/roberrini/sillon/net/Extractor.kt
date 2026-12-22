@@ -38,9 +38,27 @@ data class OnlineSong(
  * All calls block: run them on an IO thread.
  */
 object Extractor {
+    private const val TRIES = 6
     private val ready by lazy { NewPipe.init(OkDownloader) }
 
+    /**
+     * YouTube cuts off a good part of the addresses it gives out after about 80 seconds of music, and those never
+     * recover. Asking for the last byte shows which kind it is, and the next address is usually a whole one.
+     */
     fun resolve(pageUrl: String): ResolvedStream {
+        repeat(TRIES - 1) { find(pageUrl).let { if (isWhole(it)) return it } }
+        return find(pageUrl)
+    }
+
+    private fun isWhole(stream: ResolvedStream): Boolean {
+        val size = Regex("[?&]clen=(\\d+)").find(stream.url)?.groupValues?.get(1)?.toLongOrNull()
+        if (stream.hls || size == null) return true
+        val last = okhttp3.Request.Builder().url(stream.url).header("User-Agent", Http.USER_AGENT).header("Range", "bytes=${size - 1}-").build()
+        // Without an answer it could be fine. The player or the download will find out.
+        return runCatching { Http.client.newCall(last).execute().use { it.code != 403 } }.getOrDefault(true)
+    }
+
+    private fun find(pageUrl: String): ResolvedStream {
         ready
         val info = StreamInfo.getInfo(NewPipe.getServiceByUrl(pageUrl), pageUrl.substringBefore("?utm_"))
         val best = pick(info.audioStreams) ?: throw IOException("No playable audio at $pageUrl")
@@ -55,14 +73,14 @@ object Extractor {
         )
     }
 
-    fun search(query: String, limit: Int = 12): List<OnlineSong> {
+    fun search(query: String, limit: Int = 12, videos: Boolean = false): List<OnlineSong> {
         ready
         val yt = ServiceList.YouTube
         fun run(filter: String) = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery(query, listOf(filter), ""))
             .relatedItems.filterIsInstance<StreamInfoItem>()
 
         // YouTube Music has clean titles and square covers. Plain videos cover what it lacks.
-        val items = runCatching { run("music_songs") }.getOrDefault(emptyList()).ifEmpty { run("videos") }
+        val items = (if (videos) emptyList() else runCatching { run("music_songs") }.getOrDefault(emptyList())).ifEmpty { run("videos") }
         return items.take(limit).map {
             OnlineSong(
                 url = it.url,

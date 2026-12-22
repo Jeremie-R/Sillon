@@ -31,8 +31,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,6 +235,7 @@ private fun ArtistsTab(model: AppModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LikedScreen(model: AppModel) {
     val liked by model.liked.collectAsStateNow()
@@ -250,37 +255,43 @@ fun LikedScreen(model: AppModel) {
     Column(Modifier.fillMaxSize()) {
         PageTitle("Liked") { IconTap(Ic.Search, "Search") { model.open(Page.Search) } }
         Tabs(listOf("All", "Songs", "Episodes", "Heard"), filter) { filter = it }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = BOTTOM)) {
-            if (shown.isNotEmpty()) item(key = "header") {
-                val playable = shown.filter { !it.track.pending }
-                val online = playable.filter { !it.onPhone && it.id !in progress }
-                ListHeader(
-                    if (online.isEmpty() || filter == 3) count(shown.size, "item") else "${count(shown.size, "item")} · ${online.size} online",
-                    { model.player.play(playable, shuffle = true) }.takeIf { filter != 2 }, { model.player.play(playable) },
-                ) {
-                    if (filter == 3) IconTap(Ic.Plus, "Add from Now Playing", size = 22.dp, onClick = pick)
-                    if (online.isNotEmpty() && filter != 3) IconTap(Ic.Download, "Download all", size = 22.dp) { model.download(online) }
+        val pull = rememberPullToRefreshState()
+        PullToRefreshBox(
+            model.refreshing, model::refreshLiked, Modifier.weight(1f), pull,
+            indicator = { PullToRefreshDefaults.Indicator(pull, model.refreshing, Modifier.align(Alignment.TopCenter), containerColor = Ink.Surface, color = Ink.Ice) },
+        ) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
+                if (shown.isNotEmpty()) item(key = "header") {
+                    val playable = shown.filter { !it.track.pending }
+                    val online = playable.filter { !it.onPhone && it.id !in progress }
+                    ListHeader(
+                        if (online.isEmpty() || filter == 3) count(shown.size, "item") else "${count(shown.size, "item")} · ${online.size} online",
+                        { model.player.play(playable, shuffle = true) }.takeIf { filter != 2 }, { model.player.play(playable) },
+                    ) {
+                        if (filter == 3) IconTap(Ic.Plus, "Add from Now Playing", size = 22.dp, onClick = pick)
+                        if (online.isNotEmpty() && filter != 3) IconTap(Ic.Download, "Download all", size = 22.dp) { model.download(online) }
+                    }
                 }
-            }
-            if (shown.isEmpty()) item(key = "empty") {
-                when (filter) {
-                    2 -> Empty(Ic.Radio, "No saved episodes", "Tap the heart on an NTS show, even while it's on air, to hear it again later.")
-                    3 -> HeardSetup(pick)
-                    else -> Empty(Ic.Heart, "Nothing liked yet", "Tap a heart anywhere: songs, NTS episodes, tracks from a show.")
+                if (shown.isEmpty()) item(key = "empty") {
+                    when (filter) {
+                        2 -> Empty(Ic.Radio, "No saved episodes", "Tap the heart on an NTS show, even while it's on air, to hear it again later.")
+                        3 -> HeardSetup(pick)
+                        else -> Empty(Ic.Heart, "Nothing liked yet", "Tap a heart anywhere: songs, NTS episodes, tracks from a show.")
+                    }
                 }
-            }
-            items(shown, key = { it.id }) { song ->
-                MediaRow(
-                    song.title, song.line(), song.cover, Modifier.animateItem(), playing = playing.trackId == song.id, dim = song.track.pending,
-                    onLongClick = { model.sheet = Sheet.SongMenu(song) },
-                    onClick = {
-                        val queue = shown.filter { !it.track.pending }
-                        if (!song.track.pending) model.player.play(queue, queue.indexOf(song))
-                    },
-                ) {
-                    if (filter == 3) HeartButton(song.liked, size = 21.dp) { model.library.toggleLike(song) }
-                    else DownloadState(song, progress[song.id], { model.download(listOf(song)) }) { model.app.downloads.cancel(song.id) }
-                    IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song) }
+                items(shown, key = { it.id }) { song ->
+                    MediaRow(
+                        song.title, song.line(), song.cover, Modifier.animateItem(), playing = playing.trackId == song.id, dim = song.track.pending,
+                        onLongClick = { model.sheet = Sheet.SongMenu(song) },
+                        onClick = {
+                            val queue = shown.filter { !it.track.pending }
+                            if (!song.track.pending) model.player.play(queue, queue.indexOf(song))
+                        },
+                    ) {
+                        if (filter == 3) HeartButton(song.liked, size = 21.dp) { model.library.toggleLike(song) }
+                        else DownloadState(song, progress[song.id], { model.download(listOf(song)) }) { model.app.downloads.cancel(song.id) }
+                        IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.sheet = Sheet.SongMenu(song) }
+                    }
                 }
             }
         }

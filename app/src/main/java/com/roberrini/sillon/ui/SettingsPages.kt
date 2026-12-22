@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.format.DateUtils
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -238,8 +239,16 @@ fun NtsPage(model: AppModel, onBack: () -> Unit) {
             BackBar(onBack, "NTS account")
             Empty(
                 Ic.Check, "Connected to NTS",
-                "Heart an episode here and it's saved on NTS too. Take the heart off and it goes there as well. Episodes you save on NTS show up in Liked when you open Sillon.",
-            ) { Pill("Sign out") { nts.signOut(); onBack() } }
+                "Heart an episode here and it's saved on NTS too. Take the heart off and it goes there as well. Episodes you save on NTS show up when you open Sillon, or when you pull down on Liked.",
+            ) {
+                val at by nts.syncedAt.collectAsStateNow()
+                Pill(if (model.refreshing) "Syncing…" else "Sync now", solid = true, onClick = model::refreshLiked)
+                if (at > 0) Text(
+                    "Last synced ${DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_TIME or if (DateUtils.isToday(at)) 0 else DateUtils.FORMAT_SHOW_DATE)}",
+                    style = MaterialTheme.typography.bodySmall, color = Ink.Faint, modifier = Modifier.padding(top = 12.dp, bottom = 20.dp),
+                ) else Spacer(Modifier.height(16.dp))
+                Pill("Sign out") { nts.signOut(); onBack() }
+            }
         }
         return
     }
@@ -257,6 +266,7 @@ fun NtsPage(model: AppModel, onBack: () -> Unit) {
         busy = "Adding ${count(links.size, "episode")}…"
         val added = if (links.isEmpty()) 0 else model.library.importEpisodes(links)
         nts.setConnected(true)
+        nts.synced()
         busy = null
         model.library.messages.emit(if (added > 0) "Connected. Added ${count(added, "episode")} to Liked" else "Connected to NTS")
     }

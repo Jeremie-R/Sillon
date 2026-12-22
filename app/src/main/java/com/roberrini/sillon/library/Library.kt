@@ -142,10 +142,10 @@ class Library(
         }
     }
 
-    /** Passes on hearts NTS doesn't have yet, then brings in episodes you saved on NTS. */
-    suspend fun syncNts() {
+    /** Passes on hearts NTS doesn't have yet, then brings in episodes you saved on NTS. Returns how many, or null if the list wasn't read. */
+    suspend fun syncNts(now: Boolean = false): Int? {
         nts.send()
-        nts.list()?.let { importEpisodes(it) }
+        return nts.list(now)?.let { importEpisodes(it) }
     }
 
     /** Adds NTS episode links, for bringing over the list saved on nts.live. Returns how many are new. */

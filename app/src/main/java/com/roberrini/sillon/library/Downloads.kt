@@ -19,11 +19,14 @@ import androidx.work.workDataOf
 import com.roberrini.sillon.App
 import com.roberrini.sillon.R
 import com.roberrini.sillon.net.Http
+import com.roberrini.sillon.net.NoMatchException
+import com.roberrini.sillon.net.NotPublishedException
 import com.roberrini.sillon.net.ResolvedStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -80,8 +83,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             app.downloads.progress.update { it + (id to 0f) }
             runCatching { setForeground(info(0f)) }
 
-            val stream = app.resolver.resolve(id)
-            if (stream.hls) hls(stream, raw) else progressive(stream, raw)
+            val stream = fetch(raw)
             val mp4 = isMp4(raw)
             // The pieces arrive as a stream without an index. Repacking adds one, so seeking works.
             if (mp4) repack(raw, clean)
@@ -115,6 +117,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             clean.delete()
             app.downloads.progress.update { it - id }
         }
+    }
+
+    /** An address can be refused or go stale, so a failed try gets a new one before giving up. */
+    private suspend fun fetch(to: File): ResolvedStream {
+        for (wait in listOf(1500L, 4000L, null)) {
+            try {
+                val stream = app.resolver.resolve(id)
+                if (stream.hls) hls(stream, to) else progressive(stream, to)
+                return stream
+            } catch (e: IOException) {
+                if (wait == null || e is NotPublishedException || e is NoMatchException) throw e
+                app.resolver.forget(id)
+                delay(wait)
+            }
+        }
+        error("unreachable")
     }
 
     private suspend fun hls(stream: ResolvedStream, to: File) {

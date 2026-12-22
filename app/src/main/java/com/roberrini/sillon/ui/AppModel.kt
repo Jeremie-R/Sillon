@@ -127,6 +127,29 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun <T> Flow<T>.keep(first: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), first)
 
+    var refreshing by mutableStateOf(false)
+        private set
+
+    /** For pulling down on Liked and for the button on the NTS page. */
+    fun refreshLiked() {
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                runCatching { library.refreshPending() }
+                if (!app.nts.connected.value) return@launch
+                val added = runCatching { library.syncNts(now = true) }.getOrNull()
+                when {
+                    added == null -> if (app.nts.connected.value) library.messages.emit("Couldn't reach NTS. Check your connection")
+                    added == 0 -> library.messages.emit("Up to date with NTS")
+                    else -> library.messages.emit("Added ${count(added, "episode")} from NTS")
+                }
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
     fun onForeground() {
         library.rescan()
         viewModelScope.launch { PlaybackService.refreshOnAir() }

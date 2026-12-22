@@ -22,7 +22,7 @@ Built with Kotlin and Jetpack Compose. No account, no ads, no tracking.
 - **Your library, editable.** Change titles, artists, covers and track order, move songs between albums like folders, and delete files. Edits are written into the files, so other apps see them too.
 - **Tidy up.** It looks for missing covers and messy names, and suggests fixes you accept or skip.
 - **Radio.** NTS 1 and 2 with the show that is on, the NTS mixtapes, FIP, KEXP, dublab, Radio Paradise, BBC and any address you add.
-- **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Sign in to NTS and your saved episodes stay the same here and there.
+- **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Sign in to NTS and your saved episodes stay the same here and there. Pull down on Liked to sync right away.
 - **Songs you hear.** Choose a screenshot of your Pixel's Now Playing favourites, or share it to Sillon, and the songs are added, ready to play. The picture is read on the phone and needs no permission.
 - **One place for sound.** This phone, Bluetooth or a cast speaker, from the same button.
 - **A widget and a media notification** with the same controls.
