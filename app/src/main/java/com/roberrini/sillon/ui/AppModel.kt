@@ -44,7 +44,9 @@ sealed interface Page {
     data object Search : Page
     data object Settings : Page
     data object Tidy : Page
-    data object NtsImport : Page
+    data object Nts : Page
+    /** Songs read off screenshots of Now Playing. */
+    data class Screenshots(val pictures: List<android.net.Uri>) : Page
     data class Reorder(val albums: Boolean) : Page
 }
 
@@ -129,6 +131,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         library.rescan()
         viewModelScope.launch { PlaybackService.refreshOnAir() }
         viewModelScope.launch { runCatching { library.refreshPending() } }
+        viewModelScope.launch { runCatching { library.syncNts() } }
         outputs.refresh()
     }
 
@@ -193,6 +196,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         when {
             nts != null -> {
                 val added = library.importEpisodes(listOf(text))
+                if (added > 0) app.nts.heart("${com.roberrini.sillon.net.NtsAccount.SITE}/shows/${nts.first}/episodes/${nts.second}", true)
                 library.messages.emit(if (added > 0) "Episode saved to Liked" else "Already in Liked")
             }
             youtube != null -> {
@@ -202,8 +206,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                     .onFailure { library.messages.emit("Couldn't read that link") }
             }
             else -> {
-                val name = com.roberrini.sillon.library.HeardListener.parse(text.lines().first { it.isNotBlank() }.substringBefore("http").trim())
-                if (name != null) library.likeNamed(name.first, name.second) else library.messages.emit("Nothing to save in that")
+                val name = com.roberrini.sillon.library.Screenshots.shared(text.lines().first { it.isNotBlank() }.substringBefore("http").trim())
+                if (name != null) library.likeNamed(name.title, name.artist) else library.messages.emit("Nothing to save in that")
             }
         }
         tab = 1

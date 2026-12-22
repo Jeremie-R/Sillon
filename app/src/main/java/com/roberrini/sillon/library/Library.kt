@@ -16,11 +16,13 @@ import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.data.Track
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.Artwork
+import com.roberrini.sillon.net.NtsAccount
 import com.roberrini.sillon.net.NtsApi
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.Station
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,12 +37,17 @@ class Library(
     private val art: ArtStore,
     private val scanner: Scanner,
     private val scope: CoroutineScope,
+    private val nts: NtsAccount,
 ) {
     /** The activity shows these as Android's own confirmation. */
     val fileRequests = MutableSharedFlow<FileRequest>(extraBufferCapacity = 4)
     val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     private val resolver get() = context.contentResolver
+
+    init {
+        nts.onSignedOut = { messages.tryEmit("NTS signed you out. Sign in again in Settings") }
+    }
 
     /** Changes must finish even if the screen that asked for them closes. */
     private fun change(block: suspend () -> Unit) = scope.launch(Dispatchers.IO) {
@@ -54,6 +61,7 @@ class Library(
     fun toggleLike(song: Song) = change {
         val at = if (song.liked) null else System.currentTimeMillis()
         dao.setLiked(song.id, at)
+        if (song.isEpisode) song.track.remoteUrl?.let { nts.heart(it, at != null) }
     }
 
     /** Hearts an episode, saving it to the library if it is new. */
@@ -64,6 +72,7 @@ class Library(
         } else {
             dao.setLiked(known.id, if (known.likedAt == null) System.currentTimeMillis() else null)
         }
+        nts.heart(episode.url, known?.likedAt == null)
     }
 
     fun toggleLike(station: Station) = change {
@@ -95,14 +104,25 @@ class Library(
         messages.tryEmit("Saved “$title” to Liked")
     }
 
-    suspend fun heard(title: String, artist: String) {
-        val known = dao.trackNamed(title, artist)
-        if (known == null) {
-            val id = dao.insert(Track(title = title, artist = artist, heardAt = System.currentTimeMillis()))
-            val match = runCatching { Artwork.songs("$title $artist", 3) }.getOrNull()?.firstOrNull { it.artist.contains(artist, true) || artist.contains(it.artist, true) }
-            if (match?.art != null) dao.track(id)?.let { if (it.art == null) dao.update(it.copy(art = match.art)) }
-        } else {
-            dao.update(known.copy(heardAt = System.currentTimeMillis()))
+    /** Which of these aren't in Heard yet, so the same list can be brought in again later. */
+    suspend fun notHeardYet(songs: List<SongName>) = songs.filter { dao.trackNamed(it.title, it.artist)?.heardAt == null }
+
+    /** Adds favourites from Now Playing, first one on top. Covers follow, slowly, so Apple's catalogue doesn't refuse. */
+    fun addHeard(songs: List<SongName>) = change {
+        val now = System.currentTimeMillis()
+        val added = songs.mapIndexed { i, song ->
+            val known = dao.trackNamed(song.title, song.artist)
+            val at = now - i
+            if (known == null) dao.insert(Track(title = song.title, artist = song.artist, heardAt = at, likedAt = at))
+            else known.id.also { dao.update(known.copy(heardAt = at, likedAt = known.likedAt ?: at)) }
+        }
+        messages.tryEmit(if (songs.size == 1) "Added “${songs[0].title}” to Liked" else "Added ${songs.size} songs to Liked")
+        for ((i, id) in added.withIndex()) {
+            val track = dao.track(id)?.takeIf { it.art == null && it.localUri == null } ?: continue
+            if (i > 0 && added.size > 15) delay(3000)
+            val match = runCatching { Artwork.songs("${track.title} ${track.artist}", 3) }.getOrNull()
+                ?.firstOrNull { it.artist.contains(track.artist, true) || track.artist.contains(it.artist, true) } ?: continue
+            dao.track(id)?.let { if (it.art == null && match.art != null) dao.update(it.copy(art = match.art)) }
         }
     }
 
@@ -122,12 +142,20 @@ class Library(
         }
     }
 
+    /** Passes on hearts NTS doesn't have yet, then brings in episodes you saved on NTS. */
+    suspend fun syncNts() {
+        nts.send()
+        nts.list()?.let { importEpisodes(it) }
+    }
+
     /** Adds NTS episode links, for bringing over the list saved on nts.live. Returns how many are new. */
     suspend fun importEpisodes(urls: List<String>): Int = withContext(Dispatchers.IO) {
         var added = 0
         // Oldest first, so the list ends up in the same order as on NTS.
         for (url in urls.distinct().reversed()) {
             val (show, alias) = NtsApi.parseUrl(url) ?: continue
+            // Most of the list is already here, so don't ask NTS about those again.
+            if (dao.trackByRemote("${NtsAccount.SITE}/shows/$show/episodes/$alias")?.likedAt != null) continue
             val episode = runCatching { NtsApi.episode(show, alias) }.getOrNull() ?: continue
             val known = dao.trackByRemote(episode.url)
             if (known?.likedAt != null) continue

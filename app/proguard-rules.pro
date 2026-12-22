@@ -12,3 +12,5 @@
 # TagLib's native code creates these by name.
 -keep class com.kyant.taglib.** { *; }
 -keep class com.roberrini.sillon.playback.CastOptionsProvider { *; }
+# The text reader finds its own parts by name, from the manifest.
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }

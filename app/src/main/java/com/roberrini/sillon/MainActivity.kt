@@ -106,11 +106,12 @@ import com.roberrini.sillon.ui.LibraryScreen
 import com.roberrini.sillon.ui.LikedScreen
 import com.roberrini.sillon.ui.NightSky
 import com.roberrini.sillon.ui.NowPlaying
-import com.roberrini.sillon.ui.NtsImportPage
+import com.roberrini.sillon.ui.NtsPage
 import com.roberrini.sillon.ui.Page
 import com.roberrini.sillon.ui.PlaylistPage
 import com.roberrini.sillon.ui.RadioScreen
 import com.roberrini.sillon.ui.ReorderPage
+import com.roberrini.sillon.ui.ScreenshotsPage
 import com.roberrini.sillon.ui.SearchPage
 import com.roberrini.sillon.ui.SettingsPage
 import com.roberrini.sillon.ui.Sheets
@@ -164,14 +165,17 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             OPEN_PLAYER -> model.playerOpen = true
             Intent.ACTION_SEND_MULTIPLE ->
-                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(model.library::importFiles)
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { receive(intent, it) }
             Intent.ACTION_SEND -> {
                 val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                if (file != null) model.library.importFiles(listOf(file))
+                if (file != null) receive(intent, listOf(file))
                 else intent.getStringExtra(Intent.EXTRA_TEXT)?.let(model::receive)
             }
         }
     }
+
+    private fun receive(intent: Intent, files: List<Uri>) =
+        if (intent.type.orEmpty().startsWith("image/")) model.open(Page.Screenshots(files)) else model.library.importFiles(files)
 
     companion object {
         const val OPEN_PLAYER = "com.roberrini.sillon.OPEN_PLAYER"
@@ -221,13 +225,14 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                     Page.Search -> SearchPage(model, back)
                     Page.Settings -> SettingsPage(model, back)
                     Page.Tidy -> TidyPage(model, back)
-                    Page.NtsImport -> NtsImportPage(model, back)
+                    Page.Nts -> NtsPage(model, back)
+                    is Page.Screenshots -> ScreenshotsPage(model, page.pictures, back)
                 }
             }
         }
         BackHandler(model.pages.isNotEmpty() && !model.playerOpen) { model.pages.removeLastOrNull() }
 
-        if (model.pages.lastOrNull() != Page.NtsImport) {
+        if (model.pages.lastOrNull().let { it != Page.Nts && it !is Page.Screenshots }) {
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Brush.verticalGradient(0f to Color.Transparent, 0.28f to Color(0xF20A0B13), 1f to Color(0xFF12141F)))

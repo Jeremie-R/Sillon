@@ -3,5 +3,4 @@
     <string name="app_name">Sillon</string>
     <string name="widget_name">Player</string>
     <string name="widget_description">What\'s playing, with its controls</string>
-    <string name="heard_listener">Songs heard by Now Playing</string>
 </resources>

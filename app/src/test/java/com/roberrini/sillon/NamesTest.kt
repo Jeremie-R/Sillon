@@ -1,17 +1,18 @@
 package com.roberrini.sillon
 
-import com.roberrini.sillon.library.HeardListener
+import com.roberrini.sillon.library.Screenshots
+import com.roberrini.sillon.library.SongName
 import com.roberrini.sillon.library.Tidy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NamesTest {
-    @Test fun nowPlayingNotification() {
-        assertEquals("Stand by Me" to "Ben E. King", HeardListener.parse("Stand by Me by Ben E. King"))
-        assertEquals("La vie en rose" to "Édith Piaf", HeardListener.parse("La vie en rose par Édith Piaf"))
-        assertEquals("Neuland" to "Tale Of Us", HeardListener.parse("„Neuland“ von Tale Of Us"))
-        assertNull(HeardListener.parse("Now Playing is on"))
+    @Test fun sharedFromNowPlaying() {
+        assertEquals(SongName("Stand by Me", "Ben E. King"), Screenshots.shared("Stand by Me by Ben E. King"))
+        assertEquals(SongName("La vie en rose", "Édith Piaf"), Screenshots.shared("La vie en rose par Édith Piaf"))
+        assertEquals(SongName("Neuland", "Tale Of Us"), Screenshots.shared("„Neuland“ von Tale Of Us"))
+        assertNull(Screenshots.shared("Now Playing is on"))
     }
 
     @Test fun downloadedFileNames() {

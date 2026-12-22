@@ -51,6 +51,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Screenshots of the list in Now Playing -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
             <!-- Audio files -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -83,15 +90,10 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- The text reader would send usage numbers to Google. It works without. -->
         <service
-            android:name=".library.HeardListener"
-            android:exported="true"
-            android:label="@string/heard_listener"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
 
         <receiver
             android:name=".widget.PlayerWidget"

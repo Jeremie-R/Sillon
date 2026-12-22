@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.data.Song
-import com.roberrini.sillon.library.HeardListener
 import kotlinx.coroutines.launch
 
 /** Room for the mini player and the tab bar. */
@@ -239,6 +238,7 @@ fun LikedScreen(model: AppModel) {
     val progress by model.downloads.collectAsStateNow()
     val playing by model.playing.collectAsStateNow()
     var filter by rememberSaveable { mutableStateOf(0) }
+    val pick = pickScreenshots(model)
     val all = liked ?: return
     val shown = when (filter) {
         0 -> all
@@ -258,14 +258,14 @@ fun LikedScreen(model: AppModel) {
                     if (online.isEmpty() || filter == 3) count(shown.size, "item") else "${count(shown.size, "item")} · ${online.size} online",
                     { model.player.play(playable, shuffle = true) }.takeIf { filter != 2 }, { model.player.play(playable) },
                 ) {
+                    if (filter == 3) IconTap(Ic.Plus, "Add from Now Playing", size = 22.dp, onClick = pick)
                     if (online.isNotEmpty() && filter != 3) IconTap(Ic.Download, "Download all", size = 22.dp) { model.download(online) }
                 }
             }
-            if (filter == 3 && !HeardListener.isOn(model.app)) item(key = "setup") { HeardSetup() }
-            if (shown.isEmpty() && (filter != 3 || HeardListener.isOn(model.app))) item(key = "empty") {
+            if (shown.isEmpty()) item(key = "empty") {
                 when (filter) {
                     2 -> Empty(Ic.Radio, "No saved episodes", "Tap the heart on an NTS show, even while it's on air, to hear it again later.")
-                    3 -> Empty(Ic.Ear, "Nothing heard yet", "Songs your Pixel recognises around you will show up here.")
+                    3 -> HeardSetup(pick)
                     else -> Empty(Ic.Heart, "Nothing liked yet", "Tap a heart anywhere: songs, NTS episodes, tracks from a show.")
                 }
             }

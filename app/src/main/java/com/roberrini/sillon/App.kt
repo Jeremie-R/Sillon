@@ -12,6 +12,7 @@ import com.roberrini.sillon.library.Downloads
 import com.roberrini.sillon.library.Library
 import com.roberrini.sillon.library.Scanner
 import com.roberrini.sillon.net.Http
+import com.roberrini.sillon.net.NtsAccount
 import com.roberrini.sillon.net.StreamResolver
 import com.roberrini.sillon.playback.QueueStore
 import com.roberrini.sillon.playback.StationBook
@@ -25,7 +26,8 @@ class App : Application(), SingletonImageLoader.Factory {
     val dao by lazy { Db.open(this).library() }
     val art by lazy { ArtStore(this) }
     val scanner by lazy { Scanner(this, dao, art) }
-    val library by lazy { Library(this, dao, art, scanner, scope) }
+    val library by lazy { Library(this, dao, art, scanner, scope, nts) }
+    val nts by lazy { NtsAccount(this, scope) }
     val resolver by lazy { StreamResolver(dao) }
     val downloads by lazy { Downloads(this) }
     val stations by lazy { StationBook(dao, scope) }

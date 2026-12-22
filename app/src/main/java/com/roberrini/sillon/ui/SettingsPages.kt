@@ -5,10 +5,12 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,7 +41,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,14 +54,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.roberrini.sillon.BuildConfig
 import com.roberrini.sillon.data.Song
-import com.roberrini.sillon.library.HeardListener
+import com.roberrini.sillon.library.Screenshots
+import com.roberrini.sillon.library.SongName
 import com.roberrini.sillon.library.Tidy
 import com.roberrini.sillon.net.Match
+import com.roberrini.sillon.net.NtsAccount
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import org.json.JSONArray
-import kotlin.coroutines.resume
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 private fun Setting(icon: ImageVector, title: String, text: String, state: String? = null, onClick: () -> Unit) {
@@ -82,15 +82,16 @@ fun SettingsPage(model: AppModel, onBack: () -> Unit) {
     // These change in Android's settings, so look again on the way back.
     var visits by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) { visits++; onPauseOrDispose {} }
-    val heard = remember(visits) { HeardListener.isOn(context) }
+    val nts by model.app.nts.connected.collectAsStateNow()
+    val pick = pickScreenshots(model)
     val manage = remember(visits) { MediaStore.canManageMedia(context) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = BOTTOM)) {
         BackBar(onBack)
         Text("Settings", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(horizontal = PAGE).padding(bottom = 14.dp))
         Setting(Ic.Plus, "Add files", "Copy audio files into your library") { files.launch(arrayOf("audio/*")) }
         Setting(Ic.Sparkle, "Tidy up", "Fix messy names and missing covers") { model.open(Page.Tidy) }
-        Setting(Ic.Radio, "Bring in your NTS list", "Sign in on NTS and copy your saved episodes here") { model.open(Page.NtsImport) }
-        Setting(Ic.Ear, "Songs heard around you", "Collect what the Pixel's Now Playing recognises", if (heard) "On" else "Off") { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        Setting(Ic.Radio, "NTS account", "Keep your saved episodes the same here and on NTS", if (nts) "On" else "Off") { model.open(Page.Nts) }
+        Setting(Ic.Ear, "Now Playing favourites", "Add the songs from a screenshot of the list", onClick = pick)
         Setting(Ic.Edit, "Edit without asking", "Skip Android's confirmation when you change or delete files", if (manage) "On" else "Off") {
             context.startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${context.packageName}")))
         }
@@ -98,17 +99,82 @@ fun SettingsPage(model: AppModel, onBack: () -> Unit) {
     }
 }
 
+/** Opens Android's own picture picker, which needs no permission, then the list of songs found. */
 @Composable
-fun HeardSetup() {
-    val context = LocalContext.current
+fun pickScreenshots(model: AppModel): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) model.open(Page.Screenshots(it)) }
+    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
+
+@Composable
+fun HeardSetup(pick: () -> Unit) {
     Column(Modifier.padding(horizontal = PAGE, vertical = 12.dp).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.06f)).padding(20.dp)) {
-        Text("Songs heard around you", style = MaterialTheme.typography.titleLarge)
+        Text("Your Now Playing favourites", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Your Pixel's Now Playing doesn't share its history, but it does post a notification for each song. Let Sillon read those and new songs will collect here.\n\n" +
-                "Now Playing also needs its own notifications on. For songs it already saved, share them from Now Playing to Sillon.",
+            "Now Playing doesn't let other apps read its list, but Sillon can read a screenshot of it.\n\n" +
+                "Open Favourites in Now Playing and take a screenshot. For a long list, tap “Capture more”. Then choose it here, or share it to Sillon.",
             style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
         )
-        Pill("Turn on", solid = true) { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        Pill("Choose screenshots", solid = true, onClick = pick)
+    }
+}
+
+@Composable
+fun ScreenshotsPage(model: AppModel, pictures: List<Uri>, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var found by remember { mutableStateOf<List<SongName>?>(null) }
+    var fresh by remember { mutableStateOf(emptyList<SongName>()) }
+    var failed by remember { mutableStateOf(false) }
+    val off = remember { mutableStateListOf<SongName>() }
+    LaunchedEffect(pictures) {
+        val all = pictures.flatMap { runCatching { Screenshots.read(context, it) }.onFailure { e -> failed = true; Log.w("Sillon", "Couldn't read a screenshot", e) }.getOrDefault(emptyList()) }
+            .distinctBy { it.title.lowercase() to it.artist.lowercase() }
+        fresh = model.library.notHeardYet(all)
+        found = all
+    }
+    Column(Modifier.fillMaxSize()) {
+        BackBar(onBack, "From Now Playing")
+        val all = found
+        when {
+            all == null -> Row(Modifier.padding(horizontal = PAGE, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Ring(0.3f)
+                Text("Reading your screenshots", style = MaterialTheme.typography.bodyMedium, color = Ink.Soft)
+            }
+            all.isEmpty() && failed -> Empty(Ic.Image, "Couldn't read that picture", "Try taking the screenshot again.")
+            all.isEmpty() -> Empty(Ic.Image, "No songs found", "Use a screenshot of the Favourites or History list in Now Playing.")
+            fresh.isEmpty() -> Empty(Ic.Check, "Nothing new", "Sillon already has every song in that list.")
+            else -> {
+                Text(
+                    if (fresh.size == all.size) "Tap a song to leave it out." else "${all.size - fresh.size} are already in Sillon. Tap a song to leave it out.",
+                    style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, modifier = Modifier.padding(horizontal = PAGE).padding(bottom = 10.dp),
+                )
+                LazyColumn(Modifier.weight(1f)) {
+                    items(fresh) { song ->
+                        val on = song !in off
+                        Row(
+                            Modifier.fillMaxWidth().clickable { if (on) off.add(song) else off.remove(song) }.padding(horizontal = PAGE, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(song.title, style = MaterialTheme.typography.titleMedium, color = if (on) Ink.Text else Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(song.artist, style = MaterialTheme.typography.bodySmall, color = if (on) Ink.Soft else Ink.Faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (on) Icon(Ic.Check, "Will be added", Modifier.size(20.dp), tint = Ink.Ice)
+                        }
+                    }
+                }
+                val chosen = fresh.filter { it !in off }
+                Box(Modifier.fillMaxWidth().background(Ink.Surface).navigationBarsPadding().padding(16.dp), Alignment.Center) {
+                    Pill(if (chosen.isEmpty()) "Nothing chosen" else "Add ${count(chosen.size, "song")}", Modifier.fillMaxWidth(), solid = chosen.isNotEmpty()) {
+                        if (chosen.isNotEmpty()) {
+                            model.library.addHeard(chosen)
+                            model.tab = 1
+                            model.pages.clear()
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -158,21 +224,46 @@ fun TidyPage(model: AppModel, onBack: () -> Unit) {
     }
 }
 
-/**
- * NTS has no public way to read a member's list, so you sign in on NTS's own page and the app
- * copies the episode links it shows. It never sees the password.
- */
+/** You sign in on NTS's own page. Once in, the list is copied here and hearts go both ways. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun NtsImportPage(model: AppModel, onBack: () -> Unit) {
-    val scope = rememberCoroutineScope()
+fun NtsPage(model: AppModel, onBack: () -> Unit) {
+    val nts = model.app.nts
+    val connected by nts.connected.collectAsStateNow()
     var web by remember { mutableStateOf<WebView?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
-    BackHandler(web?.canGoBack() == true && status == null) { web?.goBack() }
+    var busy by remember { mutableStateOf<String?>(null) }
+
+    if (connected && busy == null) {
+        Column(Modifier.fillMaxSize()) {
+            BackBar(onBack, "NTS account")
+            Empty(
+                Ic.Check, "Connected to NTS",
+                "Heart an episode here and it's saved on NTS too. Take the heart off and it goes there as well. Episodes you save on NTS show up in Liked when you open Sillon.",
+            ) { Pill("Sign out") { nts.signOut(); onBack() } }
+        }
+        return
+    }
+    BackHandler(web?.canGoBack() == true && busy == null) { web?.goBack() }
+    // Signing in is noticed by itself, so there is no button to press afterwards.
+    LaunchedEffect(web) {
+        val view = web ?: return@LaunchedEffect
+        while (NtsAccount.signedIn(view) != true) delay(700)
+        busy = "Reading your list…"
+        if ("/favourites/episodes" !in view.url.orEmpty()) view.loadUrl(nts.listUrl)
+        // The list opens on its own after signing in, but not before the page has moved on.
+        withTimeoutOrNull(20_000) { while ("/favourites/episodes" !in view.url.orEmpty() || view.progress < 100) delay(300) }
+        NtsAccount.signedIn(view)
+        val links = NtsAccount.readLinks(view)
+        busy = "Adding ${count(links.size, "episode")}…"
+        val added = if (links.isEmpty()) 0 else model.library.importEpisodes(links)
+        nts.setConnected(true)
+        busy = null
+        model.library.messages.emit(if (added > 0) "Connected. Added ${count(added, "episode")} to Liked" else "Connected to NTS")
+    }
     Column(Modifier.fillMaxSize()) {
-        BackBar(onBack, "Your NTS list")
+        BackBar(onBack, "NTS account")
         Text(
-            "Sign in, open your saved episodes, then tap the button.", style = MaterialTheme.typography.bodyMedium, color = Ink.Soft,
+            busy ?: "Sign in on NTS's own page. Sillon never sees your password.", style = MaterialTheme.typography.bodyMedium, color = Ink.Soft,
             modifier = Modifier.padding(horizontal = PAGE).padding(bottom = 10.dp),
         )
         AndroidView(
@@ -181,47 +272,12 @@ fun NtsImportPage(model: AppModel, onBack: () -> Unit) {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     webViewClient = WebViewClient()
-                    loadUrl("https://www.nts.live/my-nts/favourites/episodes")
+                    loadUrl(nts.listUrl)
                     web = this
                 }
             },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
             onRelease = { it.destroy() },
         )
-        Box(Modifier.fillMaxWidth().background(Ink.Surface).navigationBarsPadding().padding(16.dp), Alignment.Center) {
-            Pill(status ?: "Add the episodes on this page", Modifier.fillMaxWidth(), solid = status == null) {
-                val view = web ?: return@Pill
-                if (status == null) scope.launch {
-                    status = "Reading the list…"
-                    val links = readLinks(view)
-                    status = "Adding ${count(links.size, "episode")}…"
-                    val added = if (links.isEmpty()) 0 else model.library.importEpisodes(links)
-                    status = null
-                    model.library.messages.emit(if (links.isEmpty()) "No episodes on this page" else "Added ${count(added, "episode")} to Liked")
-                    if (added > 0) onBack()
-                }
-            }
-        }
     }
-}
-
-/** The page loads more as you scroll, so scroll until nothing new appears. */
-private suspend fun readLinks(view: WebView): List<String> {
-    var links = emptyList<String>()
-    var still = 0
-    repeat(60) {
-        val json = suspendCancellableCoroutine { c ->
-            view.evaluateJavascript(
-                "(function(){var r=document.querySelector('.page-my-nts')||document.querySelector('main')||document;" +
-                    "var l=[].map.call(r.querySelectorAll('a[href*=\"/episodes/\"]'),function(a){return a.href});" +
-                    "window.scrollTo(0,document.body.scrollHeight);return Array.from(new Set(l))})()",
-            ) { c.resume(it) }
-        }
-        val now = runCatching { JSONArray(json).let { a -> (0 until a.length()).map { i -> a.getString(i) } } }.getOrDefault(emptyList())
-        still = if (now.size == links.size) still + 1 else 0
-        links = now
-        if (still >= 3) return links
-        delay(700)
-    }
-    return links
 }

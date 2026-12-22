@@ -22,8 +22,8 @@ Built with Kotlin and Jetpack Compose. No account, no ads, no tracking.
 - **Your library, editable.** Change titles, artists, covers and track order, move songs between albums like folders, and delete files. Edits are written into the files, so other apps see them too.
 - **Tidy up.** It looks for missing covers and messy names, and suggests fixes you accept or skip.
 - **Radio.** NTS 1 and 2 with the show that is on, the NTS mixtapes, FIP, KEXP, dublab, Radio Paradise, BBC and any address you add.
-- **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Bring in the ones you saved on nts.live.
-- **Songs you hear.** Reads your Pixel's Now Playing notifications and keeps the list, ready to play.
+- **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Sign in to NTS and your saved episodes stay the same here and there.
+- **Songs you hear.** Choose a screenshot of your Pixel's Now Playing favourites, or share it to Sillon, and the songs are added, ready to play. The picture is read on the phone and needs no permission.
 - **One place for sound.** This phone, Bluetooth or a cast speaker, from the same button.
 - **A widget and a media notification** with the same controls.
 
@@ -43,20 +43,21 @@ Without a `keystore.properties` the APK is signed with your debug key, so keep b
 
 - Version 0.1, made for my own Pixel 10 Pro. 64-bit ARM phones only.
 - Casting and Bluetooth switching haven't been tried on real speakers yet.
-- Songs you hear need a Pixel with Now Playing turned on.
+- Now Playing has no way in for other apps, so its favourites come from screenshots. You can also share one song at a time from it.
+- NTS has no public way in either. You sign in on its own page, and Sillon then opens episode pages out of sight and presses their save button. It never sees your password.
 - NTS, SoundCloud and YouTube have no official way in for an app like this, so a change on their side can break streaming until the app is updated.
 - It can save audio from YouTube, which the Play Store doesn't allow, so it won't be there. Only save what you have the right to keep.
 
 ## Tests
 
-`./gradlew testDebugUnitTest` runs the offline tests. Add `-Plive` to also check that NTS, SoundCloud and YouTube still answer the way the app expects. Run that first when streaming breaks: the usual fix is a newer NewPipeExtractor in `gradle/libs.versions.toml`.
+`./gradlew testDebugUnitTest` runs the offline tests, and `./gradlew connectedDebugAndroidTest` the ones that need a phone or emulator. Add `-Plive` to also check that NTS, SoundCloud and YouTube still answer the way the app expects. Run that first when streaming breaks: the usual fix is a newer NewPipeExtractor in `gradle/libs.versions.toml`.
 
 ## Where things are
 
 | Folder | What |
 | --- | --- |
 | `data/` | The database: tracks, albums, playlists, stations |
-| `library/` | Scanning files, editing tags, covers, downloads, Now Playing songs, Tidy up |
+| `library/` | Scanning files, editing tags, covers, downloads, reading Now Playing screenshots, Tidy up |
 | `net/` | NTS, YouTube and SoundCloud addresses, stations, cover search |
 | `playback/` | The media service, the queue, casting and outputs |
 | `ui/` | Screens |
@@ -65,7 +66,6 @@ Without a `keystore.properties` the APK is signed with your debug key, so keep b
 - A track is one row whether it is a file, online, or both. `localUri` means it is on the phone.
 - Edits go to the database and into the file's own tags. Deleting uses Android's 30-day trash.
 - The 20-minute limit is `LONG_MS`.
-- In debug builds you can fake a Now Playing song: `adb shell "cmd notification post -t 'Song by Artist' x y"`
 
 ## Licence
 
