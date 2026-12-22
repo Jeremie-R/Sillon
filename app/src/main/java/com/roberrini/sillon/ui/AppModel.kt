@@ -1,0 +1,214 @@
+package com.roberrini.sillon.ui
+
+import android.app.Application
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.roberrini.sillon.App
+import com.roberrini.sillon.data.Album
+import com.roberrini.sillon.data.Playlist
+import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.net.Episode
+import com.roberrini.sillon.net.NtsApi
+import com.roberrini.sillon.net.OnlineSong
+import com.roberrini.sillon.net.TracklistEntry
+import com.roberrini.sillon.playback.Outputs
+import com.roberrini.sillon.playback.PlaybackService
+import com.roberrini.sillon.playback.PlayerConnection
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** A page on top of the tabs. */
+sealed interface Page {
+    data class AlbumPage(val id: Long) : Page
+    data class PlaylistPage(val id: Long) : Page
+    data class ArtistPage(val name: String) : Page
+    data class ShowPage(val alias: String, val name: String) : Page
+    data object Search : Page
+    data object Settings : Page
+    data object Tidy : Page
+    data object NtsImport : Page
+    data class Reorder(val albums: Boolean) : Page
+}
+
+/** Something that slides up from the bottom. */
+sealed interface Sheet {
+    data class SongMenu(val song: Song, val playlistId: Long? = null) : Sheet
+    data class EditSong(val song: Song) : Sheet
+    data class EditAlbum(val album: Album) : Sheet
+    data class EditPlaylist(val playlist: Playlist) : Sheet
+    data class EditArtist(val name: String, val art: String?) : Sheet
+    data class PickAlbum(val songs: List<Song>) : Sheet
+    data class PickPlaylist(val songs: List<Song>) : Sheet
+    data class Delete(val songs: List<Song>) : Sheet
+    data object NewAlbum : Sheet
+    data object NewPlaylist : Sheet
+    data object NewStation : Sheet
+    data class StationMenu(val station: com.roberrini.sillon.net.Station) : Sheet
+    data object Outputs : Sheet
+}
+
+@Composable
+fun <T> StateFlow<T>.collectAsStateNow(): State<T> = collectAsStateWithLifecycle()
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppModel(application: Application) : AndroidViewModel(application) {
+    val app = application as App
+    val dao = app.dao
+    val library = app.library
+    val player = PlayerConnection(app).also { it.connect(app) }
+    val outputs = Outputs(app)
+    val playing = player.state
+    val problem = PlaybackService.problem
+    val onAir = PlaybackService.onAir
+    val downloads = app.downloads.progress
+
+    var tab by mutableStateOf(0)
+    val pages = mutableStateListOf<Page>()
+    var sheet by mutableStateOf<Sheet?>(null)
+    var playerOpen by mutableStateOf(false)
+
+    val songs = dao.songsOnPhone().keep(null)
+    val albums = dao.albums().keep(emptyList())
+    val playlists = dao.playlists().keep(emptyList())
+    val artists = dao.artists().keep(emptyList())
+    val liked = dao.liked().keep(null)
+    val heard = dao.heard().keep(emptyList())
+    val likedUrls = dao.likedUrls().map { it.toSet() }.keep(emptySet())
+    val favourites = app.stations.favourites
+    val mixtapes = app.stations.nts
+
+    /** The database row behind the playing track, so hearts and edits show at once. */
+    val currentSong: StateFlow<Song?> = playing.map { it.trackId }.distinctUntilChanged()
+        .flatMapLatest { id -> if (id == null) flowOf(null) else dao.watch(id) }.keep(null)
+
+    val currentLiked: StateFlow<Boolean> = combine(
+        playing.map { it.stationId }.distinctUntilChanged(), currentSong, onAir, likedUrls,
+        combine(favourites, dao.stations()) { _, rows -> rows.filter { it.likedAt != null }.map { it.id } },
+    ) { station, song, shows, urls, stations ->
+        val show = shows.firstOrNull { it.stationId == station }?.episode
+        when {
+            show != null -> show.url in urls
+            station != null -> station in stations
+            else -> song?.liked == true
+        }
+    }.keep(false)
+
+    val tracklist: StateFlow<List<TracklistEntry>> = currentSong.map { s -> s?.track?.remoteUrl?.takeIf { s.isEpisode } }.distinctUntilChanged()
+        .flatMapLatest { url ->
+            flow {
+                emit(emptyList())
+                if (url != null) runCatching { NtsApi.tracklist(url) }.onSuccess { emit(it) }
+            }
+        }.keep(emptyList())
+
+    init {
+        viewModelScope.launch { currentSong.collect { it?.let(player::refresh) } }
+    }
+
+    private fun <T> Flow<T>.keep(first: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), first)
+
+    fun onForeground() {
+        library.rescan()
+        viewModelScope.launch { PlaybackService.refreshOnAir() }
+        viewModelScope.launch { runCatching { library.refreshPending() } }
+        outputs.refresh()
+    }
+
+    override fun onCleared() = player.release()
+
+    fun open(page: Page) {
+        playerOpen = false
+        if (pages.lastOrNull() != page) pages.add(page)
+    }
+
+    fun toggleCurrentLike() {
+        val state = playing.value
+        val show = onAir.value.firstOrNull { it.stationId == state.stationId }?.episode
+        when {
+            show != null -> library.toggleLike(show)
+            state.stationId != null -> viewModelScope.launch { app.stations.find(state.stationId!!)?.let(library::toggleLike) }
+            else -> currentSong.value?.let(library::toggleLike)
+        }
+    }
+
+    fun openCurrentMenu() {
+        currentSong.value?.let { sheet = Sheet.SongMenu(it) }
+    }
+
+    fun play(episode: Episode) = viewModelScope.launch {
+        val id = library.keep(episode)
+        dao.songs(listOf(id)).firstOrNull()?.let { player.play(listOf(it)) }
+    }
+
+    fun play(song: OnlineSong) = viewModelScope.launch { songOf(song)?.let { player.play(listOf(it)) } }
+
+    fun menu(song: OnlineSong) = viewModelScope.launch { songOf(song)?.let { sheet = Sheet.SongMenu(it) } }
+
+    fun menu(episode: Episode) = viewModelScope.launch {
+        dao.songs(listOf(library.keep(episode))).firstOrNull()?.let { sheet = Sheet.SongMenu(it) }
+    }
+
+    private suspend fun songOf(song: OnlineSong) = dao.songs(listOf(library.keep(song))).firstOrNull()
+
+    /** Downloading something also hearts it, or it would be saved with no way to find it again. */
+    fun download(songs: List<Song>) = viewModelScope.launch {
+        val wanted = songs.filter { !it.onPhone && !it.track.pending }
+        wanted.filter { it.isEpisode && !it.liked }.forEach(library::toggleLike)
+        app.downloads.start(wanted.map { it.id })
+    }
+
+    /** One question is enough: Android's when it will ask, or ours. */
+    fun askDelete(songs: List<Song>) = viewModelScope.launch {
+        val asks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { library.systemWillAsk(songs) }
+        if (asks) delete(songs) else sheet = Sheet.Delete(songs)
+    }
+
+    fun delete(songs: List<Song>) {
+        val ids = songs.map { it.id }
+        library.deleteFiles(ids)
+    }
+
+    /** Text shared from another app: a YouTube or NTS link, or a song from Now Playing. */
+    fun receive(text: String) = viewModelScope.launch {
+        val nts = NtsApi.parseUrl(text)
+        val youtube = Regex("https?://\\S*(?:youtube\\.com|youtu\\.be)/\\S+").find(text)?.value
+        when {
+            nts != null -> {
+                val added = library.importEpisodes(listOf(text))
+                library.messages.emit(if (added > 0) "Episode saved to Liked" else "Already in Liked")
+            }
+            youtube != null -> {
+                library.messages.emit("Looking up the song…")
+                runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.roberrini.sillon.net.Extractor.resolve(youtube) } }
+                    .onSuccess { library.like(OnlineSong(youtube, it.title, it.artist, it.durationMs, it.artUrl)) }
+                    .onFailure { library.messages.emit("Couldn't read that link") }
+            }
+            else -> {
+                val name = com.roberrini.sillon.library.HeardListener.parse(text.lines().first { it.isNotBlank() }.substringBefore("http").trim())
+                if (name != null) library.likeNamed(name.first, name.second) else library.messages.emit("Nothing to save in that")
+            }
+        }
+        tab = 1
+        pages.clear()
+    }
+
+    suspend fun albumNow(id: Long) = dao.watchAlbum(id).first()
+}

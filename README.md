@@ -1,0 +1,72 @@
+<img src="docs/images/banner.jpg" alt="Sillon: your music, the radio, and the songs you hear around you">
+
+# Sillon
+
+A dark, quiet music player for Android. It plays the files on your phone, NTS and other radio, and the songs your Pixel recognises around you. *Sillon* is French for the groove of a record.
+
+Built with Kotlin and Jetpack Compose. No account, no ads, no tracking.
+
+<p>
+  <img src="docs/images/player.webp" width="24%" alt="The player: round artwork in a disc, with the progress around its rim">
+  <img src="docs/images/albums.webp" width="24%" alt="Albums as a grid of covers">
+  <img src="docs/images/radio.webp" width="24%" alt="Radio: NTS 1 and 2 live, NTS mixtapes and stations around the world">
+  <img src="docs/images/widget.webp" width="24%" alt="The home screen widget with the song that is playing">
+</p>
+
+<sub>The songs and covers in these screenshots are made up. The radio shows are real.</sub>
+
+## What it does
+
+- **One player for everything.** Drag along the rim of the disc to move through a song, swipe the artwork for the next one, and drag the queue into the order you want. The background takes its colour from the cover.
+- **Long things behave.** From 20 minutes on, next and previous become +30 s and −10 s, and it remembers where you stopped.
+- **Your library, editable.** Change titles, artists, covers and track order, move songs between albums like folders, and delete files. Edits are written into the files, so other apps see them too.
+- **Tidy up.** It looks for missing covers and messy names, and suggests fixes you accept or skip.
+- **Radio.** NTS 1 and 2 with the show that is on, the NTS mixtapes, FIP, KEXP, dublab, Radio Paradise, BBC and any address you add.
+- **NTS episodes.** Browse, search, stream or keep them on your phone, with their tracklists. Bring in the ones you saved on nts.live.
+- **Songs you hear.** Reads your Pixel's Now Playing notifications and keeps the list, ready to play.
+- **One place for sound.** This phone, Bluetooth or a cast speaker, from the same button.
+- **A widget and a media notification** with the same controls.
+
+## Install
+
+There is no ready-made download. Build it and install the APK on a phone with Android 13 or later:
+
+```bash
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+./gradlew assembleRelease
+adb install app/build/outputs/apk/release/app-release.apk
+```
+
+Without a `keystore.properties` the APK is signed with your debug key, so keep building on the same computer or updates won't install over it.
+
+## Limits
+
+- Version 0.1, made for my own Pixel 10 Pro. 64-bit ARM phones only.
+- Casting and Bluetooth switching haven't been tried on real speakers yet.
+- Songs you hear need a Pixel with Now Playing turned on.
+- NTS, SoundCloud and YouTube have no official way in for an app like this, so a change on their side can break streaming until the app is updated.
+- It can save audio from YouTube, which the Play Store doesn't allow, so it won't be there. Only save what you have the right to keep.
+
+## Tests
+
+`./gradlew testDebugUnitTest` runs the offline tests. Add `-Plive` to also check that NTS, SoundCloud and YouTube still answer the way the app expects. Run that first when streaming breaks: the usual fix is a newer NewPipeExtractor in `gradle/libs.versions.toml`.
+
+## Where things are
+
+| Folder | What |
+| --- | --- |
+| `data/` | The database: tracks, albums, playlists, stations |
+| `library/` | Scanning files, editing tags, covers, downloads, Now Playing songs, Tidy up |
+| `net/` | NTS, YouTube and SoundCloud addresses, stations, cover search |
+| `playback/` | The media service, the queue, casting and outputs |
+| `ui/` | Screens |
+| `widget/` | Home screen widget |
+
+- A track is one row whether it is a file, online, or both. `localUri` means it is on the phone.
+- Edits go to the database and into the file's own tags. Deleting uses Android's 30-day trash.
+- The 20-minute limit is `LONG_MS`.
+- In debug builds you can fake a Now Playing song: `adb shell "cmd notification post -t 'Song by Artist' x y"`
+
+## Licence
+
+[GPL-3.0](LICENSE), because it includes [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor). Sillon is not connected to NTS, YouTube, SoundCloud or any of the stations.

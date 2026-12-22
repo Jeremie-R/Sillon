@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/disc"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="Open Sillon"
+        android:scaleType="fitCenter" />
+
+    <ImageView
+        android:id="@+id/play"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_play_bg"
+        android:contentDescription="Play"
+        android:scaleType="center"
+        android:src="@drawable/ic_w_play" />
+</FrameLayout>
