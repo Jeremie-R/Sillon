@@ -65,6 +65,7 @@ import com.roberrini.sillon.BuildConfig
 import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.library.Screenshots
 import com.roberrini.sillon.library.SongName
+import com.roberrini.sillon.library.Artists
 import com.roberrini.sillon.library.Pattern
 import com.roberrini.sillon.library.Suggestion
 import com.roberrini.sillon.library.Tidy
@@ -197,7 +198,7 @@ fun TidyPage(model: AppModel, onBack: () -> Unit) {
         checked = 0
         problem = null
         pattern = null
-        if (rule != null) runCatching { Wish.read(rule, songs.map { it.artist }.distinct()) }
+        if (rule != null) runCatching { Wish.read(rule, songs.flatMap { Artists.of(it.artist) }.distinct()) }
             .onSuccess {
                 pattern = it
                 if (it == null) problem = "I couldn't make a rule out of that. Say what the title, the artist or the album should be, and for which songs."

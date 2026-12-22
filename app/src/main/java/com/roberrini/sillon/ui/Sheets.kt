@@ -65,6 +65,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Artists
 import com.roberrini.sillon.library.Shows
 import com.roberrini.sillon.net.Artwork
 import com.roberrini.sillon.net.NtsApi
@@ -156,7 +157,9 @@ private fun SongMenu(model: AppModel, song: Song, playlistId: Long?, close: (() 
         if (playlistId != null) Action(Ic.Close, "Remove from this playlist") { close { model.library.removeFromPlaylist(playlistId, s.id) } }
         if (s.onPhone) Action(Ic.Folder, "Move to album", s.albumTitle) { close { model.sheet = Sheet.PickAlbum(listOf(s)) } }
         if (s.onPhone || !s.isEpisode) Action(Ic.Edit, "Edit details") { close { model.sheet = Sheet.EditSong(s) } }
-        if ((s.onPhone || !s.isEpisode) && s.artist.isNotEmpty()) Action(Ic.Headphones, "Go to artist", s.artist) { close { model.open(Page.ArtistPage(s.artist)) } }
+        if ((s.onPhone || !s.isEpisode) && s.artist.isNotEmpty()) for (artist in Artists.of(s.artist)) {
+            Action(Ic.Headphones, "Go to artist", artist) { close { model.open(Page.ArtistPage(artist)) } }
+        }
 
         val url = s.track.remoteUrl
         if (s.isEpisode && url != null) {

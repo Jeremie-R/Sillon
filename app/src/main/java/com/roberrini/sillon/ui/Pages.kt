@@ -178,7 +178,7 @@ fun LikedPage(model: AppModel, onBack: () -> Unit) {
 
 @Composable
 fun ArtistPage(model: AppModel, name: String, onBack: () -> Unit) {
-    val songs by remember(name) { model.dao.byArtist(name) }.collectAsState(emptyList())
+    val songs by remember(name) { model.byArtist(name) }.collectAsState(emptyList())
     val art by remember(name) { model.dao.artistArt(name) }.collectAsStateOrNull<String?>()
     val edit = { model.sheet = Sheet.EditArtist(name, art) }
     Column {

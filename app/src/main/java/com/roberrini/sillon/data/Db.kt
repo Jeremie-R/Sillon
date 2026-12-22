@@ -139,9 +139,6 @@ interface LibraryDao {
     @Query("$SONGS JOIN playlist_tracks p ON p.trackId = t.id WHERE p.playlistId = :playlistId ORDER BY p.position")
     fun inPlaylist(playlistId: Long): Flow<List<Song>>
 
-    @Query("$SONGS WHERE t.artist = :artist AND (t.localUri IS NOT NULL OR t.likedAt IS NOT NULL) ORDER BY a.title, t.albumPos, t.title")
-    fun byArtist(artist: String): Flow<List<Song>>
-
     @Query("$SONGS WHERE t.id = :id")
     fun watch(id: Long): Flow<Song?>
 
@@ -231,17 +228,18 @@ interface LibraryDao {
     suspend fun setPlaylistPos(playlistId: Long, trackId: Long, pos: Int)
     @Query("UPDATE playlists SET position = :pos WHERE id = :id") suspend fun setPlaylistOrder(id: Long, pos: Int)
 
-    // Artists
+    // Artists. A credit is what a song says it is by, which can be two artists. See Artists.
     @Query(
-        "SELECT t.artist AS name, COUNT(*) AS count, " +
-            "(SELECT art FROM artist_art x WHERE x.name = t.artist) AS art, " +
+        "SELECT t.artist AS name, COUNT(*) AS count, NULL AS art, " +
             "MAX(COALESCE(t.art, a.art)) AS cover " +
             "FROM tracks t LEFT JOIN albums a ON a.id = t.albumId " +
-            "WHERE t.artist != '' AND (t.localUri IS NOT NULL OR (t.likedAt IS NOT NULL AND t.kind = 'song')) " +
-            "GROUP BY t.artist ORDER BY t.artist COLLATE NOCASE",
+            "WHERE t.artist != '' AND (t.localUri IS NOT NULL OR t.likedAt IS NOT NULL) " +
+            "GROUP BY t.artist",
     )
-    fun artists(): Flow<List<ArtistRow>>
+    fun credits(): Flow<List<ArtistRow>>
 
+    @Query("SELECT artist FROM tracks UNION SELECT artist FROM albums") suspend fun allCredits(): List<String>
+    @Query("SELECT * FROM artist_art") fun artistPictures(): Flow<List<ArtistArt>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(art: ArtistArt)
     @Query("SELECT art FROM artist_art WHERE name = :name") fun artistArt(name: String): Flow<String?>
     @Query("SELECT art FROM artist_art WHERE name = :name") suspend fun artistArtNow(name: String): String?

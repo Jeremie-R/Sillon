@@ -278,9 +278,12 @@ class Library(
         val kept = art.keep(picture) ?: dao.artistArtNow(from)
         if (kept != null) dao.insert(ArtistArt(name, kept))
         if (name != from) {
-            val ids = dao.localTracks().filter { it.artist == from }.map { it.id }
-            dao.renameArtist(from, name)
-            dao.renameAlbumArtist(from, name)
+            val ids = dao.localTracks().filter { from in Artists.of(it.artist) }.map { it.id }
+            for (credit in dao.allCredits()) if (from in Artists.of(credit)) {
+                val renamed = Artists.rename(credit, from, name)
+                dao.renameArtist(credit, renamed)
+                dao.renameAlbumArtist(credit, renamed)
+            }
             writeTags(ids)
         }
     }

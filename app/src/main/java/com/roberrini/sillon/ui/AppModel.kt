@@ -14,6 +14,7 @@ import com.roberrini.sillon.App
 import com.roberrini.sillon.data.Album
 import com.roberrini.sillon.data.Playlist
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Artists
 import com.roberrini.sillon.net.AlbumLinks
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.NtsApi
@@ -99,7 +100,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val songs = dao.library().keep(null)
     val albums = dao.albums().keep(emptyList())
     val playlists = dao.playlists().keep(emptyList())
-    val artists = dao.artists().keep(emptyList())
+    val artists = combine(dao.credits(), dao.artistPictures()) { rows, own -> Artists.list(rows, own.associate { it.name to it.art }) }.keep(emptyList())
+
+    fun byArtist(name: String): Flow<List<Song>> = dao.library().map { all ->
+        all.filter { name in Artists.of(it.artist) }.sortedWith(compareBy({ it.albumTitle }, { it.track.albumPos }, { it.title }))
+    }
+
     val liked = dao.liked().keep(null)
     val likedUrls = dao.likedUrls().map { it.toSet() }.keep(emptySet())
     val favourites = app.stations.favourites
