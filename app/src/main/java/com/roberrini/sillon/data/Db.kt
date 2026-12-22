@@ -175,6 +175,13 @@ interface LibraryDao {
     @Query("SELECT * FROM tracks WHERE pending = 1")
     suspend fun pendingEpisodes(): List<Track>
 
+    /** Files that Sillon doesn't know an online version of. */
+    @Query("$SONGS WHERE t.localUri IS NOT NULL AND t.remoteUrl IS NULL ORDER BY t.addedAt")
+    suspend fun onlyFiles(): List<Song>
+
+    @Query("$SONGS WHERE t.kind = 'episode' AND t.localUri IS NULL AND t.remoteUrl IS NOT NULL AND t.pending = 0")
+    suspend fun onlineEpisodes(): List<Song>
+
     @Insert suspend fun insert(track: Track): Long
     @Update suspend fun update(track: Track)
     @Query("DELETE FROM tracks WHERE id IN (:ids)") suspend fun deleteTracks(ids: List<Long>)
@@ -223,6 +230,7 @@ interface LibraryDao {
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun removeFromPlaylist(playlistId: Long, trackId: Long)
     @Query("DELETE FROM playlist_tracks WHERE trackId IN (:ids)") suspend fun removeFromAllPlaylists(ids: List<Long>)
+    @Query("UPDATE OR IGNORE playlist_tracks SET trackId = :to WHERE trackId = :from") suspend fun swapInPlaylists(from: Long, to: Long)
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlistId = :id") suspend fun nextPlaylistPos(id: Long): Int
     @Query("UPDATE playlist_tracks SET position = :pos WHERE playlistId = :playlistId AND trackId = :trackId")
     suspend fun setPlaylistPos(playlistId: Long, trackId: Long, pos: Int)
@@ -249,6 +257,27 @@ interface LibraryDao {
     @Query("SELECT * FROM stations WHERE id = :id") suspend fun station(id: String): SavedStation?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(station: SavedStation)
     @Query("DELETE FROM stations WHERE id = :id") suspend fun deleteStation(id: String)
+
+    /** Makes a file and the episode it is a recording of one track. The file's names stay, the episode adds its address and heart. */
+    @Transaction
+    suspend fun join(fileId: Long, episodeId: Long): Boolean {
+        val file = track(fileId)?.takeIf { it.localUri != null && it.remoteUrl == null } ?: return false
+        val episode = track(episodeId)?.takeIf { it.localUri == null && it.remoteUrl != null } ?: return false
+        swapInPlaylists(episodeId, fileId)
+        // What is left are playlists that had both.
+        removeFromAllPlaylists(listOf(episodeId))
+        // An address can only be in the library once, so the episode goes first.
+        deleteTracks(listOf(episodeId))
+        update(
+            file.copy(
+                kind = Track.EPISODE, remoteUrl = episode.remoteUrl, info = episode.info, likedAt = episode.likedAt ?: file.likedAt,
+                art = file.art ?: episode.art.takeIf { file.albumId?.let { album(it)?.art } == null },
+                positionMs = if (file.positionMs > 0) file.positionMs else episode.positionMs,
+            ),
+        )
+        episode.albumId?.let { deleteIfEmpty(it) }
+        return true
+    }
 
     @Transaction
     suspend fun reorderAlbum(ids: List<Long>) = ids.forEachIndexed { i, id -> setAlbumPos(id, i) }

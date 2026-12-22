@@ -159,6 +159,14 @@ class PlayerConnection(private val app: App) {
         for (i in c.mediaItemCount - 1 downTo 0) if (Items.trackId(c.getMediaItemAt(i).mediaId) in ids) c.removeMediaItem(i)
     }
 
+    /** Puts [songs] in the place of the tracks that became part of them. */
+    fun swap(joined: Map<Long, Long>, songs: Map<Long, Song>) = withPlayer { c ->
+        for (i in 0 until c.mediaItemCount) {
+            if (i == c.currentMediaItemIndex) continue
+            songs[joined[Items.trackId(c.getMediaItemAt(i).mediaId)]]?.let { c.replaceMediaItem(i, Items.of(it)) }
+        }
+    }
+
     /** Shows an edit at once in the player, the notification and the widget. */
     fun refresh(song: Song) = withPlayer { c ->
         for (i in 0 until c.mediaItemCount) {

@@ -144,6 +144,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { currentSong.collect { it?.let(player::refresh) } }
+        viewModelScope.launch {
+            library.joined.collect { joined ->
+                app.queueStore.swap(joined)
+                app.recents.swap(joined)
+                player.swap(joined, dao.songs(joined.values.toList()).associateBy { it.id })
+            }
+        }
     }
 
     private fun <T> Flow<T>.keep(first: T): StateFlow<T> = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), first)

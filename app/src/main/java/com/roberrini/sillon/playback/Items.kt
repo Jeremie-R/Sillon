@@ -31,6 +31,8 @@ object Items {
     private const val KEEP_SOURCE = "keep_source"
 
     fun trackId(mediaId: String?): Long? = mediaId?.takeIf { it.startsWith(TRACK) }?.removePrefix(TRACK)?.toLongOrNull()
+    /** The same entry, or that of the track which has taken its place. */
+    fun swap(mediaId: String, joined: Map<Long, Long>) = joined[trackId(mediaId)]?.let { TRACK + it } ?: mediaId
     fun stationId(mediaId: String?): String? = mediaId?.takeIf { it.startsWith(STATION) }?.removePrefix(STATION)
 
     fun of(song: Song, hls: Boolean = song.isEpisode): MediaItem {
@@ -118,8 +120,14 @@ class Recents(context: Context, queue: QueueStore) {
 
     fun add(id: String) {
         if (ids.value.firstOrNull() == id) return
-        ids.value = (listOf(id) + (ids.value - id)).take(60)
-        prefs.edit { putString("ids", ids.value.joinToString("\n")) }
+        set((listOf(id) + (ids.value - id)).take(60))
+    }
+
+    fun swap(joined: Map<Long, Long>) = set(ids.value.map { Items.swap(it, joined) }.distinct())
+
+    private fun set(new: List<String>) {
+        ids.value = new
+        prefs.edit { putString("ids", new.joinToString("\n")) }
     }
 }
 
@@ -131,6 +139,10 @@ class QueueStore(context: Context) {
 
     fun save(ids: List<String>, index: Int, positionMs: Long) = prefs.edit {
         putString("queue", JSONObject().put("ids", JSONArray(ids)).put("index", index).put("position", positionMs).toString())
+    }
+
+    fun swap(joined: Map<Long, Long>) {
+        load()?.let { save(it.ids.map { id -> Items.swap(id, joined) }, it.index, it.positionMs) }
     }
 
     fun load(): Saved? = runCatching {

@@ -21,11 +21,15 @@ import com.roberrini.sillon.net.NtsApi
 import com.roberrini.sillon.net.OnlineAlbum
 import com.roberrini.sillon.net.OnlineSong
 import com.roberrini.sillon.net.Station
+import com.roberrini.sillon.playback.Items
+import com.roberrini.sillon.playback.QueueStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Android has to ask the user before the app may touch files it didn't create. */
@@ -39,6 +43,7 @@ class Library(
     private val scanner: Scanner,
     private val scope: CoroutineScope,
     private val nts: NtsAccount,
+    private val queue: QueueStore,
 ) {
     /** The activity shows these as Android's own confirmation. */
     val fileRequests = MutableSharedFlow<FileRequest>(extraBufferCapacity = 4)
@@ -55,7 +60,28 @@ class Library(
         runCatching { block() }.onFailure { messages.tryEmit(it.message ?: "That didn't work") }
     }
 
-    fun rescan() = change { scanner.scan() }
+    fun rescan() = change {
+        scanner.scan()
+        joinDoubles()
+    }
+
+    private val joining = Mutex()
+
+    /** Tells the player which tracks became part of another one: the old id, and the one that has taken its place. */
+    val joined = MutableSharedFlow<Map<Long, Long>>(extraBufferCapacity = 8)
+
+    /** A show you have as a file and also liked on NTS becomes one: your file, with the heart. */
+    suspend fun joinDoubles() = joining.withLock {
+        val files = dao.onlyFiles()
+        if (files.isEmpty()) return@withLock
+        // The one in the player waits, or it would stop.
+        val playing = queue.load()?.let { Items.trackId(it.ids.getOrNull(it.index)) }
+        val done = Doubles.find(files, dao.onlineEpisodes().filter { it.id != playing })
+            .filter { (file, episode) -> dao.join(file.id, episode.id) }.associate { (file, episode) -> episode.id to file.id }
+        if (done.isEmpty()) return@withLock
+        joined.emit(done)
+        if (done.size > 1) messages.tryEmit("Merged ${done.size} shows you had twice")
+    }
 
     // Hearts
 
@@ -70,6 +96,7 @@ class Library(
         val known = dao.trackByRemote(episode.url)
         if (known == null) {
             dao.insert(episode.toTrack(likedAt = System.currentTimeMillis()))
+            joinDoubles()
         } else {
             dao.setLiked(known.id, if (known.likedAt == null) System.currentTimeMillis() else null)
         }
@@ -87,7 +114,11 @@ class Library(
 
     /** Finds or creates the track for something online, so it can be queued. Returns its id. */
     suspend fun keep(episode: Episode): Long =
-        dao.trackByRemote(episode.url)?.id ?: dao.insert(episode.toTrack())
+        dao.trackByRemote(episode.url)?.id ?: dao.insert(episode.toTrack()).let { id ->
+            // It may be a show you have as a file.
+            joinDoubles()
+            dao.trackByRemote(episode.url)?.id ?: id
+        }
 
     suspend fun keep(song: OnlineSong): Long = dao.trackByRemote(song.url)?.id ?: dao.insert(
         Track(title = song.title, artist = song.artist, durationMs = song.durationMs, remoteUrl = song.url, art = song.artUrl),
@@ -171,6 +202,7 @@ class Library(
             dao.setLiked(known?.id ?: dao.insert(episode.toTrack()), System.currentTimeMillis())
             added++
         }
+        if (added > 0) joinDoubles()
         added
     }
 
@@ -186,6 +218,7 @@ class Library(
             track.albumId?.let(left::add)
         }
         left.forEach { dao.deleteIfEmpty(it) }
+        joinDoubles()
         writeTags(all.map { it.song.id })
         messages.tryEmit(if (all.size == 1) "Fixed “${all[0].title}”" else "Fixed ${all.size} songs")
     }

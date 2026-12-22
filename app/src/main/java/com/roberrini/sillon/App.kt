@@ -27,7 +27,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val dao by lazy { Db.open(this).library() }
     val art by lazy { ArtStore(this) }
     val scanner by lazy { Scanner(this, dao, art) }
-    val library by lazy { Library(this, dao, art, scanner, scope, nts) }
+    val library by lazy { Library(this, dao, art, scanner, scope, nts, queueStore) }
     val nts by lazy { NtsAccount(this, scope) }
     val resolver by lazy { StreamResolver(dao) }
     val downloads by lazy { Downloads(this) }
