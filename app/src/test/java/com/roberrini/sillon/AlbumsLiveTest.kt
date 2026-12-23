@@ -37,6 +37,10 @@ class AlbumsLiveTest {
         val album = YouTubeMusic.album(hit.id)
         println("${album.hit} ${album.songs.size}")
         assertTrue(album.songs.size >= 20 && album.songs.all { it.durationMs > 0 && it.title.isNotEmpty() })
+        // The recordings, not the music videos, which the album page links to.
+        val rr = YouTubeMusic.album("MPREb_2YvgceuXptN").songs
+        assertEquals(listOf("BESO", "VAMPIROS", "PROMESA"), rr.map { it.title })
+        for (song in rr) assertEquals(song.title, "RR", YouTubeMusic.song(YouTubeMusic.videoId(song.url)!!)?.album)
     }
 
     @Test fun links() {

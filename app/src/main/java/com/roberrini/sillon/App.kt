@@ -9,6 +9,7 @@ import coil3.request.crossfade
 import com.roberrini.sillon.data.Db
 import com.roberrini.sillon.library.ArtStore
 import com.roberrini.sillon.library.Downloads
+import com.roberrini.sillon.library.Explore
 import com.roberrini.sillon.library.Library
 import com.roberrini.sillon.library.Scanner
 import com.roberrini.sillon.net.Http
@@ -33,6 +34,7 @@ class App : Application(), SingletonImageLoader.Factory {
     val downloads by lazy { Downloads(this) }
     val stations by lazy { StationBook(dao, scope) }
     val queueStore by lazy { QueueStore(this) }
+    val explore by lazy { Explore() }
     val recents by lazy { Recents(this, queueStore) }
 
     override fun onCreate() {

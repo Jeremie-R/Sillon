@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
@@ -57,6 +58,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.roberrini.sillon.App
 import com.roberrini.sillon.data.Song
+import com.roberrini.sillon.library.Artists
+import com.roberrini.sillon.library.PlayedIn
 import com.roberrini.sillon.library.Shows
 import com.roberrini.sillon.library.Tidy
 import com.roberrini.sillon.net.AlbumHit
@@ -109,6 +112,9 @@ class Discover(private val app: App, private val scope: CoroutineScope) {
         private set
     var picks by mutableStateOf<List<Episode>?>(null)
         private set
+    /** Episodes that play artists you like. */
+    var shows by mutableStateOf<List<PlayedIn>?>(null)
+        private set
     var trending by mutableStateOf<List<OnlineSong>?>(null)
         private set
     private var loadedAt = 0L
@@ -120,6 +126,7 @@ class Discover(private val app: App, private val scope: CoroutineScope) {
             val done = listOf(
                 async { runCatching { suggestions() }.also { forYou = it.getOrNull() ?: forYou.orEmpty() } },
                 async { runCatching { NtsApi.picks() }.also { picks = it.getOrNull() ?: picks.orEmpty() } },
+                async { runCatching { withYourArtists() }.also { shows = it.getOrNull() ?: shows.orEmpty() } },
                 async { runCatching { withContext(Dispatchers.IO) { YouTubeMusic.trending() } }.also { trending = it.getOrNull() ?: trending.orEmpty() } },
             ).awaitAll()
             if (done.any { it.isSuccess }) loadedAt = System.currentTimeMillis()
@@ -132,13 +139,26 @@ class Discover(private val app: App, private val scope: CoroutineScope) {
         val played = app.dao.songs(app.recents.ids.value.mapNotNull(Items::trackId)).associateBy { it.id }
         val latest = app.recents.ids.value.mapNotNull { played[Items.trackId(it)] }.filter(::isSeed).distinctBy { lead(it.artist) }.take(2)
         val seeds = (latest + library.filter(::isSeed).shuffled()).distinctBy { lead(it.artist) }.take(6)
-        val radios = seeds.map { async { runCatching { idOf(it)?.let(YouTubeMusic::radio) } } }.awaitAll()
+        val radios = seeds.map { async { runCatching { radio(it) } } }.awaitAll()
         if (seeds.isNotEmpty() && radios.all { it.isFailure }) throw radios.first().exceptionOrNull()!!
         mix(radios.mapNotNull { it.getOrNull() }, library)
     }
 
-    private fun idOf(song: Song): String? = YouTubeMusic.videoId(song.track.remoteUrl)
-        ?: YouTubeMusic.search("${song.title} ${song.artist}").firstOrNull { Tidy.plain(lead(song.artist)) in Tidy.plain(it.match.artist) }?.id
+    /** NTS only learns the names of a few artists. */
+    private suspend fun withYourArtists(): List<PlayedIn> {
+        val library = app.dao.library().first()
+        val played = app.dao.songs(app.recents.ids.value.mapNotNull(Items::trackId)).associateBy { it.id }
+        val latest = app.recents.ids.value.mapNotNull { played[Items.trackId(it)] }.filter(::isSeed).map { Artists.split(it.artist).first() }.distinct().take(3)
+        val names = (latest + library.filter(::isSeed).shuffled().map { Artists.split(it.artist).first() }).distinctBy(Tidy::plain).take(6)
+        return app.explore.playing(names, library.mapNotNullTo(HashSet()) { it.track.remoteUrl })
+    }
+
+    /** The link may be to an ordinary video. Only other videos go with that, so then the song itself is looked up. */
+    private fun radio(song: Song): List<OnlineSong>? =
+        YouTubeMusic.videoId(song.track.remoteUrl)?.let(YouTubeMusic::radio)?.takeIf { it.isNotEmpty() } ?: idOf(song)?.let(YouTubeMusic::radio)
+
+    private fun idOf(song: Song): String? =
+        YouTubeMusic.search("${song.title} ${song.artist}").firstOrNull { Tidy.plain(lead(song.artist)) in Tidy.plain(it.match.artist) }?.id
 
     companion object {
         private fun isSeed(song: Song) = !song.isLong && song.artist.isNotBlank() && !Shows.isDay(song.title)
@@ -330,6 +350,14 @@ private fun DiscoverList(model: AppModel, list: LazyListState) {
                     }
                 }
             }
+            if (discover.shows?.isEmpty() != true && library?.isEmpty() != true) {
+                item(key = "h-shows") { SectionTitle("NTS shows with your artists") }
+                item(key = "shows") {
+                    CardRow(discover.shows, { it.episode.url }) { found ->
+                        Card(found.episode.title, "Plays " + found.songs.joinToString(", "), found.episode.art, onLongClick = { model.menu(found.episode) }) { model.play(found.episode) }
+                    }
+                }
+            }
             if (discover.picks?.isEmpty() != true) {
                 item(key = "h-picks") { SectionTitle("NTS picks") }
                 item(key = "picks") {
@@ -350,7 +378,7 @@ private fun DiscoverList(model: AppModel, list: LazyListState) {
                     }
                 }
             }
-            if (listOf(discover.forYou, discover.picks, discover.trending).all { it?.isEmpty() == true }) item(key = "offline") {
+            if (listOf(discover.forYou, discover.shows, discover.picks, discover.trending).all { it?.isEmpty() == true }) item(key = "offline") {
                 Empty(Ic.Compass, "Nothing new right now", "Suggestions need a connection. Your library works without one.") { Pill("Try again") { discover.load(now = true) } }
             }
         }
@@ -359,7 +387,7 @@ private fun DiscoverList(model: AppModel, list: LazyListState) {
 
 /** Shows blank cards until [all] is there, so the page doesn't jump when it arrives. */
 @Composable
-private fun <T : Any> CardRow(all: List<T>?, key: (T) -> Any, card: @Composable (T) -> Unit) {
+fun <T : Any> CardRow(all: List<T>?, key: (T) -> Any, card: @Composable (T) -> Unit) {
     val row = rememberLazyListState()
     // What you just played comes in on the left. A row keeps its place, so it would stay out of sight.
     LaunchedEffect(all?.firstOrNull()) { if (row.firstVisibleItemIndex <= 2) row.requestScrollToItem(0) }
@@ -373,9 +401,9 @@ private val CARD = 136.dp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Card(title: String, line: String, cover: String?, on: Boolean = false, shape: Shape = RoundedCornerShape(16.dp), onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+fun Card(title: String, line: String, cover: String?, on: Boolean = false, shape: Shape = RoundedCornerShape(16.dp), icon: ImageVector = if (shape == CircleShape) Ic.Radio else Ic.Note, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Column(Modifier.width(CARD).clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)).combinedClickable(onLongClickLabel = "Options", onLongClick = onLongClick, onClick = onClick)) {
-        Cover(cover, title, Modifier.size(CARD), shape, if (shape == CircleShape) Ic.Radio else Ic.Note)
+        Cover(cover, title, Modifier.size(CARD), shape, icon)
         Text(
             title, style = MaterialTheme.typography.bodyMedium, color = if (on) Ink.Ice else Ink.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 9.dp),

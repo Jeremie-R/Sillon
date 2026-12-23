@@ -47,6 +47,11 @@ data class Playing(
 
 /** The screens' remote control for [PlaybackService]. */
 class PlayerConnection(private val app: App) {
+    private companion object {
+        /** The service looks up where you stopped, but only for something that begins before this. */
+        const val FROM_HERE = 3_100L
+    }
+
     val state = MutableStateFlow(Playing())
     private var controller: MediaController? = null
     private val waiting = mutableListOf<(MediaController) -> Unit>()
@@ -93,10 +98,11 @@ class PlayerConnection(private val app: App) {
     val position get() = controller?.currentPosition ?: 0
     val buffered get() = controller?.bufferedPosition ?: 0
 
-    fun play(songs: List<Song>, start: Int = 0, shuffle: Boolean = false) = withPlayer { c ->
+    /** [at] is where in the first song to begin. Without it, long ones go on where you stopped. */
+    fun play(songs: List<Song>, start: Int = 0, shuffle: Boolean = false, at: Long? = null) = withPlayer { c ->
         if (songs.isEmpty()) return@withPlayer
         c.shuffleModeEnabled = false
-        c.setMediaItems(songs.map(Items::of), if (shuffle) songs.indices.random() else start, C.TIME_UNSET)
+        c.setMediaItems(songs.map(Items::of), if (shuffle) songs.indices.random() else start, at?.coerceAtLeast(FROM_HERE) ?: C.TIME_UNSET)
         // Turned on after the songs are in, so the service can shuffle the rest behind the first one.
         c.shuffleModeEnabled = shuffle
         c.prepare()

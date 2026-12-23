@@ -205,11 +205,11 @@ private fun StationRow(model: AppModel, stations: List<Station>, playing: Playin
 }
 
 @Composable
-fun EpisodeRow(model: AppModel, episode: Episode, liked: Boolean, playing: Playing) {
+fun EpisodeRow(model: AppModel, episode: Episode, liked: Boolean, playing: Playing, title: String = episode.title, line: String = episode.info, onClick: () -> Unit = { model.play(episode) }) {
     val song by remember(episode.url) { model.dao.watchRemote(episode.url) }.collectAsStateOrNull<Song?>()
     MediaRow(
-        episode.title, episode.info, episode.art, playing = song != null && playing.trackId == song?.id,
-        onLongClick = { model.menu(episode) }, onClick = { model.play(episode) },
+        title, line, episode.art, playing = song != null && playing.trackId == song?.id,
+        onLongClick = { model.menu(episode) }, onClick = onClick,
     ) {
         HeartButton(liked, size = 21.dp) { model.library.toggleLike(episode) }
         IconTap(Ic.More, "More", tint = Ink.Soft, size = 20.dp) { model.menu(episode) }

@@ -17,7 +17,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
@@ -204,7 +206,7 @@ fun NowPlaying(model: AppModel, playing: Playing, list: LazyListState, glow: Col
             item(key = "tracklist") { SectionTitle("Tracklist") }
             itemsIndexed(tracklist, key = { i, _ -> "tl$i" }) { i, entry ->
                 val now = i == currentEntry(tracklist, position)
-                TracklistRow(entry, now, onSeek = { entry.offsetMs?.let(player::seekTo) }, onSave = { model.library.likeNamed(entry.title, entry.artist) })
+                TracklistRow(entry, now, onSeek = { entry.offsetMs?.let(player::seekTo) }, onArtist = { model.toArtist(entry.artist, entry.title) }, onSave = { model.library.likeNamed(entry.title, entry.artist) })
             }
         }
 
@@ -283,10 +285,13 @@ private fun QueueRow(entry: QueueEntry, onPlay: () -> Unit, onRemove: (() -> Uni
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TracklistRow(entry: TracklistEntry, now: Boolean, onSeek: () -> Unit, onSave: () -> Unit) {
+private fun TracklistRow(entry: TracklistEntry, now: Boolean, onSeek: () -> Unit, onArtist: () -> Unit, onSave: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = entry.offsetMs != null, onClickLabel = "Jump here", onClick = onSeek).padding(start = PAGE, end = 10.dp),
+        Modifier.fillMaxWidth().combinedClickable(
+            onClickLabel = "Jump here".takeIf { entry.offsetMs != null }, onLongClickLabel = "Go to artist", onLongClick = onArtist, onClick = onSeek,
+        ).padding(start = PAGE, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

@@ -48,6 +48,11 @@ data class Upcoming(val title: String, val start: Instant)
 
 data class TracklistEntry(val title: String, val artist: String, val offsetMs: Long?)
 
+/** A song in the tracklist of an episode. */
+class Play(val title: String, val artists: List<String>, val url: String)
+
+class NtsShow(val alias: String, val title: String, val art: String?)
+
 /** NTS's public website API. Nothing here needs an account. */
 object NtsApi {
     private const val BASE = "https://www.nts.live/api/v2"
@@ -95,20 +100,30 @@ object NtsApi {
     private suspend fun episodes(url: String) =
         JSONObject(Http.get(url)).getJSONArray("results").objects().mapNotNull(::episode)
 
-    suspend fun search(query: String, limit: Int = 12): List<Episode> {
-        val q = URLEncoder.encode(query, "UTF-8")
-        return JSONObject(Http.get("$BASE/search?q=$q&version=2&types%5B%5D=episode&limit=$limit"))
-            .getJSONArray("results").objects().mapNotNull { r ->
-                val (show, alias) = parseUrl("nts.live" + (r.optJSONObject("article")?.optString("path") ?: "")) ?: return@mapNotNull null
-                Episode(
-                    showAlias = show, alias = alias,
-                    title = clean(r.getString("title")),
-                    date = r.text("local_date").orEmpty(),
-                    art = r.optJSONObject("image")?.text("medium_large"),
-                    genres = r.optJSONArray("genres")?.objects()?.map { it.getString("name").trim() }.orEmpty(),
-                    audioUrl = r.audio(),
-                )
-            }
+    private suspend fun find(type: String, query: String, limit: Int) =
+        JSONObject(Http.get("$BASE/search?q=${URLEncoder.encode(query, "UTF-8")}&version=2&types%5B%5D=$type&limit=$limit")).getJSONArray("results").objects()
+
+    /** Songs by [artist] in the tracklists of episodes, mostly latest first. Others with a similar name can be among them. */
+    suspend fun plays(artist: String, limit: Int = 24): List<Play> = find("track", artist, limit).mapNotNull { r ->
+        val (show, alias) = parseUrl("nts.live" + r.optJSONObject("article")?.optString("path").orEmpty()) ?: return@mapNotNull null
+        Play(clean(r.getString("title")), r.optJSONArray("artists")?.objects()?.map { clean(it.getString("name")) }.orEmpty(), "https://www.nts.live/shows/$show/episodes/$alias")
+    }
+
+    suspend fun shows(query: String): List<NtsShow> = find("show", query, 12).mapNotNull { r ->
+        val alias = r.optJSONObject("article")?.optString("path")?.substringAfter("/shows/", "")?.takeIf { it.isNotEmpty() && '/' !in it } ?: return@mapNotNull null
+        NtsShow(alias, clean(r.getString("title")), r.optJSONObject("image")?.text("medium_large"))
+    }
+
+    suspend fun search(query: String, limit: Int = 12): List<Episode> = find("episode", query, limit).mapNotNull { r ->
+        val (show, alias) = parseUrl("nts.live" + (r.optJSONObject("article")?.optString("path") ?: "")) ?: return@mapNotNull null
+        Episode(
+            showAlias = show, alias = alias,
+            title = clean(r.getString("title")),
+            date = r.text("local_date").orEmpty(),
+            art = r.optJSONObject("image")?.text("medium_large"),
+            genres = r.optJSONArray("genres")?.objects()?.map { it.getString("name").trim() }.orEmpty(),
+            audioUrl = r.audio(),
+        )
     }
 
     /** Pictures for a show: that of the episode itself first, then those of others with the same name. */

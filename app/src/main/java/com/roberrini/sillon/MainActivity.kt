@@ -198,7 +198,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
         }
         val settle: (Float) -> Unit = { velocity ->
             val open = if (kotlin.math.abs(velocity) > 900f) velocity < 0 else offset.value < height * 0.5f
-            if (open == model.playerOpen) scope.launch { offset.animateTo(if (open) 0f else height, spring(0.92f, 380f)) } else model.playerOpen = open
+            if (open == model.playerOpen) scope.launch { offset.animateTo(if (open) 0f else height, spring(0.92f, 380f)) } else if (open) model.playerOpen = true else model.closePlayer()
         }
 
         NightSky(strength = 0.8f)
@@ -210,7 +210,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                 (slideInHorizontally { d * it / 10 } + fadeIn()) togetherWith (slideOutHorizontally { -d * it / 10 } + fadeOut())
             },
         ) { page ->
-            val back: () -> Unit = { model.pages.removeLastOrNull() }
+            val back = model::back
             holder.SaveableStateProvider(page?.toString() ?: "tab${model.tab}") {
                 when (page) {
                     null -> when (model.tab) {
@@ -220,7 +220,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                     }
                     is Page.AlbumPage -> AlbumPage(model, page.id, back)
                     is Page.PlaylistPage -> PlaylistPage(model, page.id, back)
-                    is Page.ArtistPage -> ArtistPage(model, page.name, back)
+                    is Page.ArtistPage -> ArtistPage(model, page, back)
                     is Page.ShowPage -> ShowPage(model, page.alias, page.name, back)
                     is Page.Reorder -> ReorderPage(model, page.albums, back)
                     is Page.OnlineAlbum -> OnlineAlbumPage(model, page.id, back)
@@ -232,7 +232,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                 }
             }
         }
-        BackHandler(model.pages.isNotEmpty() && !model.playerOpen) { model.pages.removeLastOrNull() }
+        BackHandler(model.pages.isNotEmpty() && !model.playerOpen) { model.back() }
 
         if (model.pages.lastOrNull().let { it != Page.Nts && it !is Page.Screenshots }) {
             Column(
@@ -248,7 +248,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
         }
 
         if (playing.active) {
-            BackHandler(model.playerOpen) { model.playerOpen = false }
+            BackHandler(model.playerOpen) { model.closePlayer() }
             val list = rememberLazyListState()
             val pull = remember(height) {
                 object : NestedScrollConnection {
@@ -273,7 +273,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                 }
             }
             val shown by remember { androidx.compose.runtime.derivedStateOf { offset.value < height - 1f } }
-            LaunchedEffect(shown) { if (!shown) list.scrollToItem(0) }
+            LaunchedEffect(shown) { if (!shown && model.fromPlayer !in model.pages) list.scrollToItem(0) }
             if (shown) {
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
@@ -283,7 +283,7 @@ private fun Root(model: AppModel) = CompositionLocalProvider(LocalContentColor p
                         clip = r > 0
                     }.nestedScroll(pull),
                 ) {
-                    NowPlaying(model, playing, list, glow) { model.playerOpen = false }
+                    NowPlaying(model, playing, list, glow) { model.closePlayer() }
                     // Keeps the clock readable once the list has moved up under it.
                     val scrolled by remember { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 40 } }
                     val shade by animateFloatAsState(if (scrolled) 1f else 0f, label = "shade")

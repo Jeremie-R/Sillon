@@ -102,6 +102,7 @@ private fun OneSheet(model: AppModel, sheet: Sheet) {
                 is Sheet.EditAlbum -> EditAlbum(model, sheet, close)
                 is Sheet.EditPlaylist -> EditPlaylist(model, sheet, close)
                 is Sheet.EditArtist -> EditArtist(model, sheet, close)
+                is Sheet.PickArtist -> PickArtist(model, sheet.pages, close)
                 is Sheet.PickAlbum -> PickAlbum(model, sheet.songs, close)
                 is Sheet.PickPlaylist -> PickPlaylist(model, sheet.songs, close)
                 is Sheet.Delete -> Delete(model, sheet.songs, close)
@@ -157,8 +158,10 @@ private fun SongMenu(model: AppModel, song: Song, playlistId: Long?, close: (() 
         if (playlistId != null) Action(Ic.Close, "Remove from this playlist") { close { model.library.removeFromPlaylist(playlistId, s.id) } }
         if (s.onPhone) Action(Ic.Folder, "Move to album", s.albumTitle) { close { model.sheet = Sheet.PickAlbum(listOf(s)) } }
         if (s.onPhone || !s.isEpisode) Action(Ic.Edit, "Edit details") { close { model.sheet = Sheet.EditSong(s) } }
-        if ((s.onPhone || !s.isEpisode) && s.artist.isNotEmpty()) for (artist in Artists.of(s.artist)) {
-            Action(Ic.Headphones, "Go to artist", artist) { close { model.open(Page.ArtistPage(artist)) } }
+        if (s.onPhone || !s.isEpisode) {
+            val pages = Artists.choices(s.artist).map { Page.ArtistPage(it, s.title.takeIf { !s.isLong }) }
+            if (pages.size > 2) Action(Ic.Headphones, "Go to artist", s.artist) { close { model.toArtist(pages) } }
+            else for (page in pages) Action(Ic.Headphones, "Go to artist", page.name) { close { model.open(page) } }
         }
 
         val url = s.track.remoteUrl
@@ -174,6 +177,12 @@ private fun SongMenu(model: AppModel, song: Song, playlistId: Long?, close: (() 
             Action(Ic.Trash, if (keeps) "Remove download" else "Delete file", if (keeps) "It stays in Liked, to play online" else null, Ink.Rose) { close { model.askDelete(listOf(s)) } }
         }
     }
+}
+
+@Composable
+private fun PickArtist(model: AppModel, pages: List<Page.ArtistPage>, close: (() -> Unit) -> Unit) {
+    Head("Go to artist")
+    Column(Modifier.verticalScroll(rememberScrollState())) { for (page in pages) Action(Ic.Headphones, page.name) { close { model.open(page) } } }
 }
 
 @Composable
@@ -320,7 +329,7 @@ private fun EditArtist(model: AppModel, sheet: Sheet.EditArtist, close: (() -> U
         close {
             model.library.editArtist(sheet.name, name, art)
             // The page is found by name, so follow the new one.
-            val i = model.pages.indexOf(Page.ArtistPage(sheet.name))
+            val i = model.pages.indexOfLast { it is Page.ArtistPage && it.name == sheet.name }
             if (i >= 0 && name.isNotBlank()) model.pages[i] = Page.ArtistPage(name.trim())
         }
     }) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,22 +67,22 @@ fun BackBar(onBack: () -> Unit, title: String = "", actions: @Composable () -> U
 
 /** The top of an album, a playlist, an artist or a show: thin title on the left, picture on the right. */
 @Composable
-private fun Hero(title: String, line: String, cover: String?, shape: Shape, onCover: (() -> Unit)?, icon: ImageVector = Ic.Note, liked: Boolean = false) {
+fun Hero(title: String, line: String, cover: String?, shape: Shape, onCover: (() -> Unit)?, icon: ImageVector = Ic.Note, liked: Boolean = false, onLine: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = PAGE).padding(top = 8.dp, bottom = 14.dp), verticalAlignment = Alignment.Bottom) {
         Column(Modifier.weight(1f).padding(end = 18.dp)) {
             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, modifier = Modifier.padding(top = 6.dp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, color = Ink.Soft, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = if (onLine == null) Modifier.padding(top = 6.dp) else Modifier.clickable(onClickLabel = "Go to artist", onClick = onLine).padding(vertical = 6.dp))
         }
         if (liked) LikedCover(Modifier.size(132.dp), shape)
         else Cover(cover, title, Modifier.size(132.dp).clip(shape).then(if (onCover != null) Modifier.clickable(onClickLabel = "Change picture", onClick = onCover) else Modifier), shape, icon)
     }
 }
 
-/** A list you can always reorder: hold the handle and drag. */
+/** A list you can always reorder: hold the handle and drag. [fold] leaves room for the [tail] after a long one. */
 @Composable
-private fun SongList(
+fun SongList(
     model: AppModel, songs: List<Song>, onReorder: ((List<Long>) -> Unit)?, numbered: Boolean = false, playlistId: Long? = null,
-    header: @Composable () -> Unit, empty: @Composable () -> Unit = {}, extra: @Composable () -> Unit = {},
+    header: @Composable () -> Unit, empty: @Composable () -> Unit = {}, extra: @Composable () -> Unit = {}, fold: Int = Int.MAX_VALUE, tail: LazyListScope.() -> Unit = {},
 ) {
     val playing by model.playing.collectAsStateNow()
     val progress by model.downloads.collectAsStateNow()
@@ -92,12 +94,15 @@ private fun SongList(
         if (a >= 0 && b >= 0) local = local.toMutableList().apply { add(b, removeAt(a)) }
     }
     val playable = local.filter { !it.track.pending }
+    var unfolded by rememberSaveable { mutableStateOf(false) }
+    // Not for just one or two more.
+    val folded = !unfolded && local.size - 2 > fold
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = BOTTOM)) {
         item(key = "header") { header() }
         if (songs.isNotEmpty()) item(key = "play") {
             ListHeader(listOf(count(songs.size, "song"), length(songs)).filter { it.isNotEmpty() }.joinToString(" · "), { model.player.play(playable, shuffle = true) }, { model.player.play(playable) }, extra)
         } else item(key = "empty") { empty() }
-        itemsIndexed(local, key = { _, s -> s.id }) { i, song ->
+        itemsIndexed(if (folded) local.take(fold) else local, key = { _, s -> s.id }) { i, song ->
             ReorderableItem(reorder, key = song.id) { dragging ->
                 MediaRow(
                     if (numbered) "${i + 1}.  ${song.title}" else song.title, song.line(), song.cover,
@@ -112,6 +117,8 @@ private fun SongList(
                 }
             }
         }
+        if (folded) item(key = "unfold") { Box(Modifier.fillMaxWidth().padding(top = 10.dp), Alignment.Center) { Pill("All ${count(local.size, "song")}") { unfolded = true } } }
+        tail()
     }
 }
 
@@ -127,6 +134,7 @@ fun AlbumPage(model: AppModel, id: Long, onBack: () -> Unit) {
     val album by remember(id) { model.dao.watchAlbum(id) }.collectAsStateOrNull<Album?>()
     val songs by remember(id) { model.dao.inAlbum(id) }.collectAsState(emptyList())
     val a = album
+    val around = aroundAlbum(model, a, songs)
     Column {
         BackBar(onBack) {
             if (a != null) {
@@ -135,8 +143,11 @@ fun AlbumPage(model: AppModel, id: Long, onBack: () -> Unit) {
         }
         if (a != null) SongList(
             model, songs, model.library::reorderAlbum, numbered = true,
-            header = { Hero(a.title, a.artist, a.art, RoundedCornerShape(18.dp), { model.sheet = Sheet.EditAlbum(a) }) },
+            header = {
+                Hero(a.title, a.artist, a.art, RoundedCornerShape(18.dp), { model.sheet = Sheet.EditAlbum(a) }, onLine = { model.toArtist(a.artist, songs.firstOrNull { !it.isLong }?.title) })
+            },
             empty = { Empty(Ic.Folder, "Nothing in here yet", "In Songs, hold a song to pick several, then tap the folder to move them here.") },
+            tail = around,
         )
     }
 }
@@ -176,17 +187,6 @@ fun LikedPage(model: AppModel, onBack: () -> Unit) {
     }
 }
 
-@Composable
-fun ArtistPage(model: AppModel, name: String, onBack: () -> Unit) {
-    val songs by remember(name) { model.byArtist(name) }.collectAsState(emptyList())
-    val art by remember(name) { model.dao.artistArt(name) }.collectAsStateOrNull<String?>()
-    val edit = { model.sheet = Sheet.EditArtist(name, art) }
-    Column {
-        BackBar(onBack) { IconTap(Ic.Edit, "Edit artist", size = 22.dp, onClick = edit) }
-        SongList(model, songs, null, header = { Hero(name, "Artist", art ?: songs.firstNotNullOfOrNull { it.cover }, CircleShape, edit) })
-    }
-}
-
 /** An album you don't have yet: listen first, or download it whole. */
 @Composable
 fun OnlineAlbumPage(model: AppModel, id: String, onBack: () -> Unit) {
@@ -201,7 +201,7 @@ fun OnlineAlbumPage(model: AppModel, id: String, onBack: () -> Unit) {
         val a = album
         if (failed) Empty(Ic.Note, "Couldn't open that album", "Check your connection and try again.")
         else if (a != null) LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BOTTOM)) {
-            item { Hero(a.hit.title, listOf(a.hit.artist, a.hit.line.substringAfter(" • ")).filter { it.isNotEmpty() }.joinToString("\n"), a.hit.art, RoundedCornerShape(18.dp), null) }
+            item { Hero(a.hit.title, listOf(a.hit.artist, a.hit.line.substringAfter(" • ")).filter { it.isNotEmpty() }.joinToString("\n"), a.hit.art, RoundedCornerShape(18.dp), null, onLine = { model.toArtist(a.artists.map { Page.ArtistPage(it.name, id = it.id) }) }) }
             item {
                 Row(Modifier.fillMaxWidth().padding(start = PAGE, end = 16.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Pill(if (starting) "Starting…" else "Download album", icon = Ic.Download, solid = true) { if (!starting) { starting = true; model.download(a) } }

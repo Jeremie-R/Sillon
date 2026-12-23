@@ -15,6 +15,8 @@ import com.roberrini.sillon.data.Album
 import com.roberrini.sillon.data.Playlist
 import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.library.Artists
+import com.roberrini.sillon.library.Explore
+import com.roberrini.sillon.library.PlayedIn
 import com.roberrini.sillon.net.AlbumLinks
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.NtsApi
@@ -43,7 +45,8 @@ import kotlinx.coroutines.launch
 sealed interface Page {
     data class AlbumPage(val id: Long) : Page
     data class PlaylistPage(val id: Long) : Page
-    data class ArtistPage(val name: String) : Page
+    /** Many artists share a name. [song] is one of theirs, and [id] their page on YouTube Music, to tell which one is meant. */
+    data class ArtistPage(val name: String, val song: String? = null, val id: String? = null) : Page
     data class ShowPage(val alias: String, val name: String) : Page
     /** The playlist that keeps itself: everything with a heart. */
     data object Liked : Page
@@ -64,6 +67,8 @@ sealed interface Sheet {
     data class EditAlbum(val album: Album) : Sheet
     data class EditPlaylist(val playlist: Playlist) : Sheet
     data class EditArtist(val name: String, val art: String?) : Sheet
+    /** A song by several artists: whose page? */
+    data class PickArtist(val pages: List<Page.ArtistPage>) : Sheet
     data class PickAlbum(val songs: List<Song>) : Sheet
     data class PickPlaylist(val songs: List<Song>) : Sheet
     data class Delete(val songs: List<Song>) : Sheet
@@ -103,7 +108,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val artists = combine(dao.credits(), dao.artistPictures()) { rows, own -> Artists.list(rows, own.associate { it.name to it.art }) }.keep(emptyList())
 
     fun byArtist(name: String): Flow<List<Song>> = dao.library().map { all ->
-        all.filter { name in Artists.of(it.artist) }.sortedWith(compareBy({ it.albumTitle }, { it.track.albumPos }, { it.title }))
+        all.filter { Artists.isBy(it.artist, name) }.sortedWith(compareBy({ it.albumTitle }, { it.track.albumPos }, { it.title }))
     }
 
     val liked = dao.liked().keep(null)
@@ -134,11 +139,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }.keep(false)
 
+    private var lastTracklist: Pair<String, List<TracklistEntry>>? = null
     val tracklist: StateFlow<List<TracklistEntry>> = currentSong.map { s -> s?.track?.remoteUrl?.takeIf { s.isEpisode } }.distinctUntilChanged()
         .flatMapLatest { url ->
             flow {
-                emit(emptyList())
-                if (url != null) runCatching { NtsApi.tracklist(url) }.onSuccess { emit(it) }
+                // Coming back to the player, the list is there at once, at the place where you left it.
+                val known = lastTracklist?.takeIf { it.first == url }?.second.orEmpty()
+                emit(known)
+                if (url != null && known.isEmpty()) runCatching { NtsApi.tracklist(url) }.onSuccess {
+                    lastTracklist = url to it
+                    emit(it)
+                }
             }
         }.keep(emptyList())
 
@@ -190,9 +201,34 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() = player.release()
 
+    /** The page you went to from the open player. Going back from it leads there again. */
+    var fromPlayer by mutableStateOf<Page?>(null)
+        private set
+
+    /** You are done with the player, so nothing leads back to it. */
+    fun closePlayer() {
+        playerOpen = false
+        fromPlayer = null
+    }
+
+    fun back() {
+        val page = pages.removeLastOrNull() ?: return
+        if (page == fromPlayer) {
+            fromPlayer = null
+            playerOpen = true
+        }
+    }
+
     fun open(page: Page) {
+        if (playerOpen) fromPlayer = page else if (page == fromPlayer) fromPlayer = null
         playerOpen = false
         if (pages.lastOrNull() != page) pages.add(page)
+    }
+
+    fun toArtist(credit: String, song: String?) = toArtist(Artists.choices(credit).map { Page.ArtistPage(it, song) })
+
+    fun toArtist(pages: List<Page.ArtistPage>) {
+        if (pages.size > 1) sheet = Sheet.PickArtist(pages) else pages.firstOrNull()?.let(::open)
     }
 
     fun toggleCurrentLike() {
@@ -212,6 +248,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun play(episode: Episode) = viewModelScope.launch {
         val id = library.keep(episode)
         dao.songs(listOf(id)).firstOrNull()?.let { player.play(listOf(it)) }
+    }
+
+    /** Starts where the episode plays one of these songs, if NTS says when. */
+    fun play(found: PlayedIn) = viewModelScope.launch {
+        val id = library.keep(found.episode)
+        val list = kotlinx.coroutines.withTimeoutOrNull(4000) { runCatching { NtsApi.tracklist(found.episode.url) }.getOrNull() }.orEmpty()
+        val at = list.firstOrNull { entry -> entry.offsetMs != null && found.songs.any { Explore.sameSong(it, entry.title) } }?.offsetMs
+        dao.songs(listOf(id)).firstOrNull()?.let { player.play(listOf(it), at = at) }
     }
 
     fun play(song: OnlineSong) = viewModelScope.launch { songOf(song)?.let { player.play(listOf(it)) } }
@@ -303,6 +347,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         app.downloads.start(dao.songs(songs).associateBy { it.id }.let { known -> songs.filter { known[it]?.onPhone == false } })
         pages.remove(Page.OnlineAlbum(album.hit.id))
         open(Page.AlbumPage(id))
+    }
+
+    /** Downloads songs of the real album into yours. */
+    fun fill(album: Long, online: OnlineAlbum, songs: List<OnlineSong>) = viewModelScope.launch {
+        val ids = library.fill(album, online, songs)
+        val known = dao.songs(ids).associateBy { it.id }
+        app.downloads.start(ids.filter { known[it]?.onPhone == false })
     }
 
     suspend fun play(album: OnlineAlbum, from: Int, shuffle: Boolean = false) {

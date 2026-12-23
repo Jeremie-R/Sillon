@@ -9,7 +9,12 @@ import java.io.IOException
 
 /** An album on YouTube Music. [line] is its kind, artist and year. */
 data class AlbumHit(val id: String, val title: String, val artist: String, val line: String, val art: String?)
-class OnlineAlbum(val hit: AlbumHit, val songs: List<OnlineSong>)
+class OnlineAlbum(val hit: AlbumHit, val songs: List<OnlineSong>, val artists: List<ArtistHit> = emptyList())
+
+data class ArtistHit(val id: String, val name: String, val art: String?)
+
+/** An artist's page there: the best known songs, and the newest albums and singles. */
+class OnlineArtist(val hit: ArtistHit, val songs: List<OnlineSong>, val albums: List<AlbumHit>, val singles: List<AlbumHit>, val similar: List<ArtistHit>)
 
 /** What YouTube Music's own page knows about a song: its album and square cover. All calls block. */
 object YouTubeMusic {
@@ -18,6 +23,8 @@ object YouTubeMusic {
     private const val BASE = "https://music.youtube.com/youtubei/v1"
     private const val SONGS_ONLY = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
     private const val ALBUMS_ONLY = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
+    private const val ARTISTS_ONLY = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+    private val PLAYLIST = Regex("OLAK5uy_[\\w-]+")
     private val ID = Regex("(?:[?&]v=|youtu\\.be/|/shorts/)([\\w-]{11})")
 
     fun videoId(url: String?): String? = url?.let { ID.find(it)?.groupValues?.get(1) }
@@ -49,9 +56,14 @@ object YouTubeMusic {
         val head = page.all("musicResponsiveHeaderRenderer").firstOrNull() ?: throw IOException("Couldn't read that album")
         fun text(key: String) = head.runs(key).joinToString("") { it.optString("text") }
         val hit = AlbumHit(id, text("title"), text("straplineTextOne"), listOf(text("subtitle"), text("secondSubtitle")).filter { it.isNotEmpty() }.joinToString(" • "), cover(head))
-        val songs = page.all("musicResponsiveListItemRenderer").mapNotNull { row ->
+        val rows = page.all("musicResponsiveListItemRenderer").toList()
+        // The page links to the music videos, which can be longer and have talking in them. Its playlist has the recordings.
+        val recordings = PLAYLIST.find(page.toString())?.let { list ->
+            runCatching { ask("browse", JSONObject().put("browseId", "VL${list.value}")).all("musicResponsiveListItemRenderer").map { title(it) to videoOf(it) }.toList() }.getOrNull()
+        }.orEmpty()
+        val songs = rows.mapIndexedNotNull { i, row ->
             // Songs that can't be played have no id.
-            val video = row.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val video = (recordings.getOrNull(i)?.takeIf { it.first == title(row) } ?: recordings.firstOrNull { it.first == title(row) })?.second ?: videoOf(row) ?: return@mapIndexedNotNull null
             val columns = row.getJSONArray("flexColumns").all("text").toList()
             val seconds = row.optJSONArray("fixedColumns")?.all("text")?.firstNotNullOfOrNull { t -> t.runs().firstNotNullOfOrNull { length(it.optString("text")) } }
             OnlineSong(
@@ -59,9 +71,48 @@ object YouTubeMusic {
                 artist = columns.getOrNull(1)?.runs()?.joinToString("") { it.optString("text") }.orEmpty().ifEmpty { hit.artist },
                 durationMs = seconds ?: 0, artUrl = hit.art,
             )
-        }.toList()
-        return OnlineAlbum(hit, songs)
+        }
+        return OnlineAlbum(hit, songs, people(head.runs("straplineTextOne")))
     }
+
+    private fun title(row: JSONObject) = row.getJSONArray("flexColumns").all("text").first().runs().joinToString("") { it.optString("text") }
+    private fun videoOf(row: JSONObject) = row.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotEmpty() }
+
+    fun artists(query: String): List<ArtistHit> =
+        ask("search", JSONObject().put("query", query).put("params", ARTISTS_ONLY)).all("musicResponsiveListItemRenderer").take(8).mapNotNull { row ->
+            ArtistHit(row.leadsTo("UC") ?: return@mapNotNull null, row.getJSONArray("flexColumns").all("text").first().runs().joinToString("") { it.optString("text") }, cover(row))
+        }.toList()
+
+    /** Songs found by name, and who made them. */
+    fun credits(query: String): List<Pair<String, List<ArtistHit>>> =
+        ask("search", JSONObject().put("query", query).put("params", SONGS_ONLY)).all("musicResponsiveListItemRenderer").take(8).map { row ->
+            val columns = row.getJSONArray("flexColumns").all("text").toList()
+            columns[0].runs().joinToString("") { it.optString("text") } to people(columns.getOrNull(1)?.runs().orEmpty())
+        }.toList()
+
+    fun artist(id: String): OnlineArtist {
+        val page = ask("browse", JSONObject().put("browseId", id))
+        val head = page.optJSONObject("header")?.let { header -> header.keys().asSequence().firstNotNullOfOrNull(header::optJSONObject) } ?: throw IOException("Couldn't read that artist")
+        val name = head.runs("title").joinToString("") { it.optString("text") }
+        val shelves = page.all("musicCarouselShelfRenderer").associateBy { shelf -> shelf.getJSONObject("header").all("title").firstOrNull()?.runs().orEmpty().joinToString("") { it.optString("text") } }
+        fun cards(shelf: String) = shelves[shelf]?.all("musicTwoRowItemRenderer").orEmpty()
+        fun albums(shelf: String) = cards(shelf).mapNotNull { card ->
+            AlbumHit(card.leadsTo("MPRE") ?: return@mapNotNull null, card.runs("title").joinToString("") { it.optString("text") }, name, card.runs("subtitle").joinToString("") { it.optString("text") }, cover(card))
+        }.toList()
+        val songs = page.all("musicShelfRenderer").firstOrNull()?.all("musicResponsiveListItemRenderer").orEmpty().mapNotNull { row ->
+            val video = videoOf(row) ?: return@mapNotNull null
+            val columns = row.getJSONArray("flexColumns").all("text").toList()
+            OnlineSong(page(video), columns[0].runs().joinToString("") { it.optString("text") }, columns.getOrNull(1)?.runs().orEmpty().let(::byline).ifEmpty { name }, 0, cover(row))
+        }.toList()
+        val similar = cards("Fans might also like").mapNotNull { card -> ArtistHit(card.leadsTo("UC") ?: return@mapNotNull null, card.runs("title").joinToString("") { it.optString("text") }, cover(card)) }.toList()
+        return OnlineArtist(ArtistHit(id, name, cover(head)), songs, albums("Albums"), albums("Singles & EPs"), similar)
+    }
+
+    /** The names in a line that lead to an artist's page. */
+    private fun people(line: List<JSONObject>): List<ArtistHit> = line.mapNotNull { run -> run.leadsTo("UC")?.let { ArtistHit(it, run.optString("text"), null) } }
+
+    /** The first page of a kind that something links to: UC for artists, MPRE for albums. */
+    private fun JSONObject.leadsTo(kind: String): String? = all("browseEndpoint").map { it.optString("browseId") }.firstOrNull { it.startsWith(kind) }
 
     /** What is popular now in the country you are in. */
     fun trending(): List<OnlineSong> {

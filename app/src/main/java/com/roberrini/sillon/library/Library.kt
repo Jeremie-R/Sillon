@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -135,6 +136,23 @@ class Library(
             track.id
         }
         album.id to ids
+    }
+
+    /** Adds songs of the real album that yours doesn't have, each in its place. Returns their ids. */
+    suspend fun fill(albumId: Long, online: OnlineAlbum, songs: List<OnlineSong>): List<Long> = withContext(Dispatchers.IO) {
+        val there = dao.inAlbum(albumId).first()
+        runCatching { art.keep(online.hit.art) }.getOrNull()?.let { dao.fillAlbumArt(albumId, it) }
+        val new = songs.mapNotNull { song -> dao.track(keep(song))?.to(online.songs.indexOf(song)) }
+        // A song you already filed somewhere else stays there.
+        val placed = new.filter { (track, _) -> track.albumId == null }
+        placed.forEach { (track, _) -> dao.update(track.copy(albumId = albumId, art = null)) }
+        dao.reorderAlbum(
+            Explore.placed(
+                there.map { mine -> mine.id to online.songs.indexOfFirst { Explore.isSame(mine, it) }.takeIf { it >= 0 } },
+                placed.map { (track, place) -> track.id to place },
+            ),
+        )
+        new.map { it.first.id }
     }
 
     fun like(song: OnlineSong) = change {
