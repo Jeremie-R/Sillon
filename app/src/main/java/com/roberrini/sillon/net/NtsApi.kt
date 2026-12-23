@@ -111,6 +111,14 @@ object NtsApi {
             }
     }
 
+    /** Pictures for a show: that of the episode itself first, then those of others with the same name. */
+    suspend fun pictures(name: String, episodeUrl: String? = null): List<String> {
+        val own = parseUrl(episodeUrl.orEmpty())?.let { (show, alias) -> runCatching { episode(show, alias)?.art }.getOrNull() }
+        val found = runCatching { search(name) }.getOrDefault(emptyList())
+        val latest = found.firstOrNull()?.let { runCatching { ofShow(it.showAlias) }.getOrNull() }.orEmpty()
+        return (listOfNotNull(own) + (latest + found).mapNotNull { it.art }).distinct()
+    }
+
     suspend fun episode(show: String, alias: String): Episode? =
         episode(JSONObject(Http.get("$BASE/shows/$show/episodes/$alias")))
 

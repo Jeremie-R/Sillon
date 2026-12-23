@@ -43,4 +43,20 @@ class ShowsTest {
         assertFalse(Shows.isDay("6 Underground"))
         assertEquals("Catalogue 991399", Shows.undated("Catalogue 991399"))
     }
+
+    @Test fun aMovedShowKeepsItsName() {
+        fun move(title: String, artist: String, from: String?, to: String?, info: String? = null) = Shows.moved(title, artist, info, from, to)
+        assertEquals("Platos Combinados", move("15 Dec 2023", "Joe Cotch & NTS", "Platos Combinados", "NTS Unique shows"))
+        assertEquals("From The Depths – Ode 2 Rosalía", move("1 Dec 2025 – Ode 2 Rosalía", "Drakeford & NTS", "From The Depths", "NTS Unique shows"))
+        assertEquals("Malibu", move("1 Jun 2020", "Malibu & NTS", "Guests", "NTS Guests"))
+        assertEquals("Motive", move("30 Sep 2026", "NTS", "Motive", null))
+        // Within its own album nothing changes, and back in it the date returns.
+        assertEquals("30 Sep 2026", move("30 Sep 2026", "NTS", "Motive", "motive"))
+        assertEquals("15 Dec 2023", move("Platos Combinados", "Joe Cotch & NTS", "NTS Unique shows", "Platos Combinados", "15 Dec 2023 · Techno · Club"))
+        assertEquals("1 Dec 2025 – Ode 2 Rosalía", move("From The Depths – Ode 2 Rosalía", "Drakeford & NTS", "NTS Unique shows", "From The Depths", "1 Dec 2025 · Leftfield Pop"))
+        // Names you gave stay, and so do ordinary songs.
+        assertEquals("Machines of Loving Grace", move("Machines of Loving Grace", "Midwife & NTS", "NTS Unique shows", "NTS Guests", "12 Dec 2025 · Ambient"))
+        assertEquals("Oi Toli", move("Oi Toli", "merope", "Oi Toli", "Mix"))
+        assertEquals("Oi Toli", move("Oi Toli", "merope", "Mix", "Oi Toli"))
+    }
 }

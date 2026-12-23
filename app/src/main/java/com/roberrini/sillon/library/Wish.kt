@@ -114,11 +114,13 @@ data class Pattern(
             "topic" to if (isShow) now.title.substringAfter(" – ", "") else "", "date" to if (isShow) now.title.substringBefore(" – ") else "",
         )
         fun fill(pattern: String?, old: String) = pattern?.replace(HOLE) { parts[it.groupValues[1]].orEmpty() }?.let(::mend)?.ifEmpty { null } ?: old
-        val named = fill(title, now.title)
+        val home = fill(album, now.album)
+        // In another album than its own, a show needs more than its date.
+        val named = if (isShow && title == null) Shows.moved(now.title, now.artist, null, now.album, home) else fill(title, now.title)
         val cut = if (isShow && title == null) named else remove.fold(named) { t, w -> t.replace(if (w == YEAR) A_YEAR else Regex("(?<!\\w)${Regex.escape(w)}(?!\\w)", RegexOption.IGNORE_CASE), "") }
         val by = fill(artist, now.artist)
         return Suggestion(
-            song, if (cut == named) named else mend(cut).ifEmpty { named }, by, fill(album, now.album), now.art,
+            song, if (cut == named) named else mend(cut).ifEmpty { named }, by, home, now.art,
             // Hosts share a show's album, whatever the rule calls them.
             albumArtist = if (isShow) Shows.NTS else by, day = now.day,
         ).takeIf { it.changes }

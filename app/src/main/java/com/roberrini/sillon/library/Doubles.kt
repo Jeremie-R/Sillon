@@ -20,9 +20,9 @@ object Doubles {
     private fun dayOf(song: Song) = Shows.day(song.title, song.track.info?.substringBefore(" · "))
 
     private fun nameOf(song: Song): ShowName {
-        if (!song.isShow) return Shows.read(song.title, if (song.isEpisode) "" else song.artist)
-        val (host, nts) = Artists.of(song.artist).let { it.first() to it.last() }
-        return ShowName(song.albumTitle.orEmpty(), host.takeIf { it != nts }, song.title.substringAfter(" – ", "").ifEmpty { null })
+        if (!song.isShow && !song.isNamedShow) return Shows.read(song.title, if (song.isEpisode) "" else song.artist)
+        val host = Artists.of(song.artist).first().takeIf { it != Shows.NTS }
+        return ShowName(if (song.isShow) song.albumTitle.orEmpty() else song.title.substringBefore(" – "), host, song.title.substringAfter(" – ", "").ifEmpty { null })
     }
 
     /** Both are from the same day. */

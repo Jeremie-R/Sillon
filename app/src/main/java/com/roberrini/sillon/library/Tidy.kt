@@ -3,6 +3,7 @@ package com.roberrini.sillon.library
 import com.roberrini.sillon.data.Song
 import com.roberrini.sillon.net.Artwork
 import com.roberrini.sillon.net.Match
+import com.roberrini.sillon.net.NtsApi
 import com.roberrini.sillon.net.YouTubeMusic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,7 +18,7 @@ data class Suggestion(
     val albumArtist: String = artist,
     val day: LocalDate? = null,
 ) {
-    val changes get() = title != song.title || artist != song.artist || album != song.albumTitle.orEmpty() || (song.cover == null && art != null)
+    val changes get() = title != song.title || artist != song.artist || album != song.albumTitle.orEmpty() || (art != null && art != song.cover)
 }
 
 /** Spots file names pretending to be song titles, and looks up what they really are. */
@@ -31,9 +32,15 @@ object Tidy {
     private val FEATURE = Regex("\\s*[(\\[]?\\b(ft|feat|featuring)\\b\\.?.*$", RegexOption.IGNORE_CASE)
 
     fun isMessy(song: Song): Boolean = song.cover == null || song.artist.isEmpty() || song.albumTitle == null || when {
-        Shows.isDay(song.title) -> false
+        Shows.isDay(song.title) -> isAway(song)
+        // It is where you put it, but it may have lost its picture there.
+        song.isNamedShow -> song.track.art == null
         else -> clean(song.title) != song.title || maybeShow(song)
     }
+
+    /** Whether a show with only a date for a name may be in an album that isn't its own. [away] finds out. */
+    private fun isAway(song: Song) = song.isLong && Shows.by(song.artist) &&
+        NtsApi.parseUrl(song.track.remoteUrl.orEmpty())?.let { (show, _) -> plain(show).removePrefix("the") !in plain(song.albumTitle.orEmpty()) } != false
 
     private fun maybeShow(song: Song) =
         song.isLong && (song.isEpisode || Shows.isNts(song.artist) || Regex("\\bw[/-]\\s", RegexOption.IGNORE_CASE).containsMatchIn(song.title) || song.artist == song.albumTitle)
@@ -53,6 +60,7 @@ object Tidy {
 
     /** [file] is the file's own name, which often has a date that the title lacks. */
     suspend fun suggest(song: Song, file: String): Suggestion? {
+        if (song.cover != null && (song.isNamedShow || song.isShow)) return away(song, file)?.takeIf(Suggestion::changes)
         if (maybeShow(song) || (song.isLong && Shows.day(song.title, file) != null)) show(song, file)?.let { return it.takeIf(Suggestion::changes) }
         val found = find(song.title, song.artist, song.track.remoteUrl, song.track.durationMs)
         return named(song, found, song.cover ?: found?.art).takeIf(Suggestion::changes)
@@ -63,6 +71,23 @@ object Tidy {
         val (artist, title) = split(song.title, song.artist)
         fun better(mine: String, theirs: String?) = if (theirs == null || (mine.isNotEmpty() && plain(mine) in plain(theirs))) mine else theirs
         return Suggestion(song, better(title, found?.title), better(artist, found?.artist), song.albumTitle ?: found?.album?.replace(GUESTS, "").orEmpty(), art)
+    }
+
+    /** A show in an album of many shows gets back the name and picture it came with. Null when it is in its own album. */
+    private suspend fun away(song: Song, file: String): Suggestion? {
+        val album = song.albumTitle ?: return null
+        val episode = NtsApi.parseUrl(song.track.remoteUrl.orEmpty())?.let { (show, alias) -> runCatching { NtsApi.episode(show, alias) }.getOrNull() }
+        val day = Shows.day(song.track.info, song.title, file)
+        val name = Shows.read(file.ifEmpty { episode?.title ?: return null }, Shows.NTS)
+        if (plain(name.show) == plain(album)) return null
+        val found = if (episode != null) Shows.Found(Shows.read(episode.title), day, episode.art) else Shows.find(file, Shows.NTS, day) ?: return null
+        // A file name without spaces was made by a computer, so it only says enough when NTS knows the show.
+        val real = if (' ' in file) name else found.name
+        if (plain(real.show) == plain(album) || plain(found.name.show) == plain(album)) return null
+        return Suggestion(
+            song, if (Shows.isDay(song.title)) Shows.title(real) else song.title, song.artist, album,
+            if (song.track.art == null) found.art ?: song.cover else song.cover, Shows.NTS, day,
+        )
     }
 
     /** An NTS show, filed under its name, host and date. An episode needs no looking up: its details came from NTS. */

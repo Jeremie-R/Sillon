@@ -2,6 +2,9 @@ package com.roberrini.sillon.library
 
 import com.roberrini.sillon.net.Episode
 import com.roberrini.sillon.net.NtsApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -33,7 +36,26 @@ object Shows {
             ?: SHORT.find(text.trim())?.destructured?.let { (d, m, y) -> of("20$y", m, d) }
     }
 
-    fun title(name: ShowName, day: LocalDate): String = DAY.format(day) + name.extra?.let { " – $it" }.orEmpty()
+    fun title(name: ShowName, day: LocalDate): String = date(day) + name.extra?.let { " – $it" }.orEmpty()
+    fun date(day: LocalDate): String = DAY.format(day)
+
+    /** What a show is called in an album that isn't its own, such as one for all the shows you have a single episode of. */
+    fun title(name: ShowName): String =
+        if (name.show.equals("Guests", true)) name.host ?: name.extra ?: name.show else name.show + name.extra?.let { " – $it" }.orEmpty()
+
+    /** The title of a show that goes from one album to another. A date alone only says enough in the show's own album. */
+    fun moved(title: String, artist: String, info: String?, from: String?, to: String?): String {
+        if (isDay(title)) {
+            if (from == null || (to != null && Tidy.plain(from) == Tidy.plain(to))) return title
+            return title(ShowName(from, Artists.of(artist).first().takeIf { it != NTS }, title.substringAfter(" – ", "").ifEmpty { null }))
+        }
+        // Back in its own album, it goes by its date again.
+        val day = day(info)?.takeIf { to != null && by(artist) && (title.equals(to, true) || title.startsWith("$to – ", true)) } ?: return title
+        return title(ShowName(to!!, extra = title.drop(to.length).removePrefix(" – ").ifEmpty { null }), day)
+    }
+
+    /** Whether a song is credited to NTS, alone or with a host. */
+    fun by(artist: String) = Artists.of(artist).last() == NTS
 
     /** Takes the date out, and puts back the signs that file names can't have: "w-" was "w/" and "to-" was "to:". */
     fun undated(title: String): String {
@@ -68,7 +90,10 @@ object Shows {
         val query = undated(title)
         val hits = runCatching { NtsApi.search(query) }.getOrDefault(emptyList())
         // NTS dates some shows by the evening before.
-        val exact = hits.firstOrNull { hit -> day != null && day(hit.date)?.let { abs(ChronoUnit.DAYS.between(it, day)) <= 1 } == true && related(hit.title, query) }
+        fun List<Episode>.onDay() = firstOrNull { hit -> day != null && day(hit.date)?.let { abs(ChronoUnit.DAYS.between(it, day)) <= 1 } == true && related(hit.title, query) }
+        // The search only knows some episodes of a long-running show, so look through the show itself too.
+        val exact = hits.onDay() ?: hits.firstOrNull { day != null && Tidy.plain(read(it.title).show) == Tidy.plain(read(query, tag).show) }
+            ?.let { hit -> coroutineScope { (0..36 step 12).map { async { runCatching { NtsApi.ofShow(hit.showAlias, it) }.getOrDefault(emptyList()) } }.awaitAll() }.flatten().onDay() }
         val mine = read(exact?.title ?: query, tag)
         val others = hits.filter { Tidy.plain(read(it.title).show) == Tidy.plain(mine.show) }
         if (exact == null && others.isEmpty() && !isNts(tag)) return null

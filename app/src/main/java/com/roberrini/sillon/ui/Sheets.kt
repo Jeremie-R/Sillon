@@ -266,7 +266,10 @@ private fun EditSong(model: AppModel, song: Song, close: (() -> Unit) -> Unit) {
     var album by remember { mutableStateOf(song.albumTitle.orEmpty()) }
     var cover by remember { mutableStateOf(song.cover) }
     Editor("Edit song", onSave = { close { model.library.editSong(song.id, title, artist, album, cover) } }) {
-        CoverEditor(cover, title, find = { Artwork.songs("$artist $title").mapNotNull { it.art }.distinct() }) { cover = it }
+        CoverEditor(cover, title, find = {
+            if (Shows.by(artist) && song.isLong) NtsApi.pictures(if (Shows.isDay(title)) "$album ${Artists.of(artist).first()}" else title, song.track.remoteUrl)
+            else Artwork.songs("$artist $title").mapNotNull { it.art }.distinct()
+        }) { cover = it }
         Column(Modifier.padding(horizontal = PAGE).padding(top = 18.dp), Arrangement.spacedBy(10.dp)) {
             Field("Title", title) { title = it }
             Field("Artist", artist) { artist = it }
@@ -285,7 +288,9 @@ private fun EditAlbum(model: AppModel, sheet: Sheet.EditAlbum, close: (() -> Uni
         "Edit album", onSave = { close { model.library.editAlbum(album.id, title, artist, cover) } },
         extra = { Action(Ic.Trash, "Remove album", "Its songs stay in your library", Ink.Rose) { close { model.pages.removeAll { it == Page.AlbumPage(album.id) }; model.library.deleteAlbum(album.id) } } },
     ) {
-        CoverEditor(cover, title, find = { Artwork.albums("$artist $title").mapNotNull { it.art }.distinct() }) { cover = it }
+        CoverEditor(cover, title, find = {
+            if (Shows.by(artist)) NtsApi.pictures(title) else Artwork.albums("$artist $title").mapNotNull { it.art }.distinct()
+        }) { cover = it }
         Column(Modifier.padding(horizontal = PAGE).padding(top = 18.dp), Arrangement.spacedBy(10.dp)) {
             Field("Title", title) { title = it }
             Field("Artist", artist) { artist = it }

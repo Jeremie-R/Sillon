@@ -249,7 +249,9 @@ fun MediaRow(
 
 fun Song.line(): String = when {
     track.pending -> "Waiting for NTS to publish it"
-    isEpisode && !Shows.isDay(title) -> track.info.orEmpty()
+    // The host, and the date that the title doesn't have.
+    isNamedShow && artist != Shows.NTS && track.info != null -> "$artist · ${track.info.substringBefore(" · ")}"
+    track.info != null && !Shows.isDay(title) -> track.info
     else -> by.ifEmpty { "Unknown artist" }
 }
 

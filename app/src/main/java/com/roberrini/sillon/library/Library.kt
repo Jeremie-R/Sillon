@@ -228,7 +228,7 @@ class Library(
         val album = if (s.album.isBlank()) null else albumFor(s.album, s.albumArtist)
         if (album != null && cover != null) dao.fillAlbumArt(album.id, cover)
         return track.copy(
-            title = s.title, artist = s.artist, albumId = album?.id,
+            title = s.title, artist = s.artist, albumId = album?.id, info = track.info ?: s.day?.let(Shows::date),
             albumPos = if (album != null && album.id != track.albumId) dao.nextAlbumPos(album.id) else track.albumPos,
             art = cover.takeIf { it != album?.let { a -> dao.album(a.id)?.art } }, edited = true,
         )
@@ -251,11 +251,13 @@ class Library(
         val name = album.trim()
         val target = if (name.isEmpty()) null else dao.albumNamed(name) ?: dao.album(dao.insert(Album(title = name, artist = artist.trim())))
         val moved = target?.id != track.albumId
+        // A new album without a new title: the show keeps its name.
+        val named = title.trim().ifEmpty { track.title }.let { if (moved && it == track.title) renamed(track, track.albumId?.let { a -> dao.album(a) }, target) else track.copy(title = it) }
         val kept = art.keep(cover)
         if (target != null && kept != null) dao.fillAlbumArt(target.id, kept)
         dao.update(
-            track.copy(
-                title = title.trim().ifEmpty { track.title }, artist = artist.trim(), albumId = target?.id,
+            named.copy(
+                artist = artist.trim(), albumId = target?.id,
                 albumPos = if (moved && target != null) dao.nextAlbumPos(target.id) else track.albumPos,
                 art = kept.takeIf { it != (target?.art ?: "") }, edited = true,
             ),
@@ -287,20 +289,26 @@ class Library(
             val song = songs[id] ?: continue
             if (song.track.albumId == albumId) continue
             val pos = albumId?.let { dao.nextAlbumPos(it) } ?: 0
-            // Leaving an album must not cost the song its picture.
-            val cover = if (album?.art != null) null else song.cover
-            dao.update(song.track.copy(albumId = albumId, albumPos = pos, art = cover, edited = true))
+            // Leaving an album must not cost the song its picture. Shows always have their own.
+            val cover = if (album?.art != null && !(song.isLong && Shows.by(song.artist))) null else song.cover
+            dao.update(renamed(song.track, song.track.albumId?.let { dao.album(it) }, album).copy(albumId = albumId, albumPos = pos, art = cover, edited = true))
             if (albumId != null && album?.art == null && song.cover != null) dao.fillAlbumArt(albumId, song.cover)
         }
         writeTags(ids)
         messages.tryEmit(if (album != null) "Moved to ${album.title}" else "Taken out of the album")
     }
 
+    /** A show goes by its date in its own album, and by its name anywhere else. */
+    private fun renamed(track: Track, from: Album?, to: Album?): Track = track.copy(
+        title = Shows.moved(track.title, track.artist, track.info, from?.title, to?.title),
+        info = track.info ?: Shows.day(track.title)?.takeIf { Shows.isDay(track.title) }?.let(Shows::date),
+    )
+
     /** Removes the album but keeps its songs. */
     fun deleteAlbum(id: Long) = change {
         val songs = dao.localTracks().filter { it.albumId == id }
-        val cover = dao.album(id)?.art
-        songs.filter { it.art == null }.forEach { dao.update(it.copy(art = cover)) }
+        val album = dao.album(id)
+        songs.forEach { dao.update(renamed(it, album, null).copy(art = it.art ?: album?.art)) }
         dao.emptyAlbum(id)
         dao.deleteAlbum(id)
         writeTags(songs.map { it.id })

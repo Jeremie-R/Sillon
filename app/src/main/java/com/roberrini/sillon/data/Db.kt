@@ -111,6 +111,9 @@ data class Song(
     /** Filed as an episode of a show: named by its date, which says little without the show. */
     val isShow get() = albumTitle != null && Shows.isDay(title)
     val by get() = if (isShow) "$albumTitle · $artist" else artist
+
+    /** An NTS show that goes by its name, because it is in an album with other shows. */
+    val isNamedShow get() = albumTitle != null && isLong && !Shows.isDay(title) && Shows.by(artist) && (onPhone || artist != Shows.NTS)
 }
 
 data class AlbumWithCount(@Embedded val album: Album, val count: Int)
